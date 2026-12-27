@@ -19,6 +19,11 @@ The app remains a Tauri desktop application with the upstream system-tray
 behavior and is extended with the requested SanaDesk management pages.
 It is NOT the separately-created WinForms manager.
 
+The installer also includes Microsoft's small, Authenticode-verified x64
+WebView2 bootstrapper. If the Evergreen WebView2 Runtime is missing, Setup
+installs it silently before launching the desktop application. Internet access
+to Microsoft's WebView2 download endpoints is required only for this step.
+
 User interface
 --------------
 Overview
@@ -70,6 +75,8 @@ service\install-services.cmd   Installs/starts both Windows services
 service\uninstall-services.cmd Stops/removes both Windows services
 logs\                     Service output/error logs
 SanaDesk-Icon.png         SanaDesk brand artwork
+prerequisites\MicrosoftEdgeWebView2Setup.exe
+                          Microsoft-signed x64 WebView2 bootstrapper
 LICENSE                   Upstream server license
 SHA256.txt                SHA256 checksums for package files
 
@@ -79,6 +86,8 @@ server keys and environment configuration are preserved on extraction.
 Manual ZIP installation / upgrade in an existing SanaDesk server folder
 --------------------------------------------------------
 1. Keep a backup of id_ed25519, id_ed25519.pub and .env.
+   If WebView2 is not installed, run
+   prerequisites\MicrosoftEdgeWebView2Setup.exe /silent /install first.
 2. Extract this ZIP into the existing permanent server directory (for example
    D:\Rust). Replace the SanaDesk server executable, bin and service files.
    Do NOT delete or overwrite the key files or .env.
@@ -89,13 +98,17 @@ Manual ZIP installation / upgrade in an existing SanaDesk server folder
 5. Check Overview and Network. Confirm both service cards show RUNNING and
    the required ports show LISTENING.
 6. Close the window; the manager stays in the system tray and the services
-   continue independently.
+   continue independently. To reopen it, click the SanaDesk icon in the
+   notification area (including the hidden-icons overflow).
 
 Requirements
 ------------
 - Windows x64.
-- Microsoft Edge WebView2 Runtime.
+- Microsoft Edge WebView2 Runtime. The graphical installer checks for it and
+  installs it when absent using the bundled Microsoft x64 bootstrapper.
+  An internet connection to Microsoft download endpoints is needed if missing.
 - Run elevated (the upstream Tauri app manifest requests Administrator).
+- Windows Server 2019 is a supported WebView2 host OS.
 - Keep this directory in a permanent location after services are installed.
 
 Test defaults

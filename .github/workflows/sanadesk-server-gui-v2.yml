@@ -248,6 +248,22 @@ jobs:
           Copy-Item (Join-Path $source 'LICENSE') (Join-Path $out 'LICENSE') -Force
           Copy-Item 'server-gui\README.txt' (Join-Path $out 'README.txt') -Force
 
+          # Include Microsoft's small x64 Evergreen WebView2 bootstrapper.
+          # The GUI requires WebView2; the installer runs this only when no
+          # machine-wide or current-user runtime is detected.
+          $webviewDir = Join-Path $out 'prerequisites'
+          New-Item -ItemType Directory -Force -Path $webviewDir | Out-Null
+          $webviewSetup = Join-Path $webviewDir 'MicrosoftEdgeWebView2Setup.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $webviewSetup -TimeoutSec 120
+          if (!(Test-Path -LiteralPath $webviewSetup) -or (Get-Item -LiteralPath $webviewSetup).Length -lt 100KB -or (Get-Item -LiteralPath $webviewSetup).Length -gt 20MB) {
+            throw 'Microsoft WebView2 x64 bootstrapper is missing or has an unexpected size'
+          }
+          $webviewSignature = Get-AuthenticodeSignature -LiteralPath $webviewSetup
+          if ($webviewSignature.Status -ne 'Valid' -or $webviewSignature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw "WebView2 bootstrapper is not validly signed by Microsoft: $($webviewSignature.Status) / $($webviewSignature.SignerCertificate.Subject)"
+          }
+          Write-Host "Verified Microsoft-signed WebView2 bootstrapper: $((Get-Item -LiteralPath $webviewSetup).Length) bytes"
+
           # Prefer the official archive. If its CI host is temporarily unavailable,
           # retrieve the same pinned archive from the moderated Chocolatey package.
           $nssmZip = Join-Path $env:RUNNER_TEMP 'nssm-2.24-101-g897c7ad.zip'
