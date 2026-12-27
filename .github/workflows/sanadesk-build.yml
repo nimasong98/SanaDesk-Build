@@ -7,7 +7,7 @@ on:
       server_ip:
         description: 'SanaDesk test/final server IP or hostname'
         required: true
-        default: '192.168.20.36'
+        default: 'sanadesk.sanacosoft.com'
   push:
     branches:
       - main
@@ -30,7 +30,7 @@ env:
   RUSTDESK_COMMIT: 36e587bdfff4bb1ece3cacb19e60fd0bca86a69c
   HBB_COMMON_COMMIT: 4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
-  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || '192.168.20.36' }}
+  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || 'sanadesk.sanacosoft.com' }}
 
 jobs:
   generate-bridge:
