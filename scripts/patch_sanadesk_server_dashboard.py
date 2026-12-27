@@ -293,8 +293,8 @@ desktop_path = "ui/src/adapter/view/desktop.rs"
 desktop = read(desktop_path)
 if "fn get_server_dashboard()" not in desktop:
     desktop = desktop.replace(
+        "use std::{\n    process::exit,",
         "use std::{\n    fs,\n    os::windows::process::CommandExt,\n    path::PathBuf,\n    process::{exit, Command},",
-        "use std::{\n    fs,\n    path::PathBuf,\n    process::{exit, Command},",
         1,
     )
     if "use serde::Serialize;" not in desktop:
