@@ -212,6 +212,27 @@ if any(token in connection_page for token in (
     raise SystemExit("ERROR: Flutter server promotion or pricing link remains")
 write_text("flutter/lib/desktop/pages/connection_page.dart", connection_page)
 
+# Hide the upstream "installation is lower version" card in both desktop clients.
+# It is unrelated to the SanaDesk service and should not be shown to users.
+replace_exact(
+    "src/ui/index.tis",
+    '                    {!show_install_daemon && is_win && handler.is_installed() && !software_update_url && handler.is_installed_lower_version() && !disable_installation ? <UpgradeMe /> : ""}\n',
+    "",
+)
+replace_exact(
+    "flutter/lib/desktop/pages/desktop_home_page.dart",
+    """      } else if (bind.mainIsInstalledLowerVersion()) {
+        return buildInstallCard(
+            "Status", "Your installation is lower version.", "Click to upgrade",
+            () async {
+          await rustDeskWinManager.closeAllSubWindows();
+          bind.mainUpdateMe();
+        });
+      }
+""",
+    "      }\n",
+)
+
 # The Windows 7 Sciter client has the equivalent status upsell and click handler.
 sciter_ui = read_text("src/ui/index.tis")
 old_status = """        if (!handler.using_public_server()) return translate('Ready');
@@ -653,6 +674,8 @@ checks = {
     "Portable marker": 'b"sanadesk"' in read_text("libs/portable/src/bin_reader.rs"),
     "No Flutter pricing banner": "setup_server_tip" not in read_text("flutter/lib/desktop/pages/connection_page.dart"),
     "No Sciter pricing banner": "#setup-server" not in read_text("src/ui/index.tis"),
+    "No Sciter installation upgrade card": "<UpgradeMe />" not in read_text("src/ui/index.tis") and "handler.is_installed_lower_version()" not in read_text("src/ui/index.tis"),
+    "No Flutter installation upgrade card": "mainIsInstalledLowerVersion()" not in read_text("flutter/lib/desktop/pages/desktop_home_page.dart") and "Your installation is lower version." not in read_text("flutter/lib/desktop/pages/desktop_home_page.dart"),
     "No pricing URL in Flutter UI": "rustdesk.com/pricing" not in read_text("flutter/lib/desktop/pages/connection_page.dart"),
     "Custom rendezvous override disabled": 'pub fn get_custom_rendezvous_server(_custom: String) -> String {' in read_text("src/common.rs"),
     "Shared ID lookup locked": "RENDEZVOUS_SERVERS.iter().map(|server| server.to_string()).collect()" in read_text("libs/hbb_common/src/config.rs"),
