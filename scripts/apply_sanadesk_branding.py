@@ -673,10 +673,10 @@ checks.update({
     "Flutter logo source enlarged": '("flutter/assets/logo.png", 120)' in Path(__file__).read_text(encoding="utf-8"),
     "Sciter Home logo embedded": 'src="data:image/png;base64,' in read_text("src/ui/index.tis") and 'src="res/logo-header.svg"' not in read_text("src/ui/index.tis"),
     "Sciter settings are available": "const disable_settings = false;" in read_text("src/ui/index.tis"),
-    "Sciter off-state uses neutral style": """menu li.line-through, menu li.line-through :hover {
-      text-decoration-line: none;
-      color: color(lighter-text);
-    }""" in read_text("src/ui/common.css"),
+    "Sciter off-state uses neutral style": re.search(
+        r"menu li\\.line-through, menu li\\.line-through :hover\\s*\\{\\s*text-decoration-line:\\s*none;\\s*color:\\s*color\\(lighter-text\\);\\s*\\}",
+        read_text("src/ui/common.css"),
+    ) is not None,
     "Flutter About opens Support": "launchUrlString('" + support_url + "')" in read_text("flutter/lib/desktop/pages/desktop_setting_page.dart") and "translate('Support')" in read_text("flutter/lib/desktop/pages/desktop_setting_page.dart"),
     "Sciter About opens Support": "url='" + support_url + "'" in read_text("src/ui/index.tis") and 'translate("Support")' in read_text("src/ui/index.tis"),
     "Privacy label removed": "Privacy Statement" not in read_text("flutter/lib/desktop/pages/desktop_setting_page.dart") and "Privacy Statement" not in read_text("src/ui/index.tis"),
