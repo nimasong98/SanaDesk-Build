@@ -219,17 +219,27 @@ jobs:
           Copy-Item (Join-Path $release 'hbbr.exe') (Join-Path $out 'bin\SanaDesk-Relay.exe') -Force
 
           $runCmdPath = Join-Path $out 'service\run.cmd'
-          $runCmdText = [System.IO.File]::ReadAllText((Join-Path $source 'ui\setup\service\run.cmd'))
-          $runCmdText = $runCmdText.Replace('set nssm="%cd%\nssm"', 'set nssm="%cd%\nssm.exe"')
-          $runCmdText = $runCmdText.Replace('rustdesk %1 server', 'SanaDesk %1 server')
-          $installLine = '%nssm% install %1 "%cd%\bin\%1.exe"'
-          if (!$runCmdText.Contains($installLine)) { throw 'Upstream service installer command was not found' }
-          $installConfiguration = $installLine + [Environment]::NewLine +
-            '%nssm% set %1 AppDirectory "%cd%"' + [Environment]::NewLine +
-            'if /I "%1"=="SanaDesk-ID" %nssm% set %1 DependOnService SanaDesk-Relay'
-          $runCmdText = $runCmdText.Replace($installLine, $installConfiguration)
-          foreach ($required in @('AppDirectory "%cd%"','DependOnService SanaDesk-Relay','nssm.exe')) {
-            if (!$runCmdText.Contains($required)) { throw "Required server service setting is missing: $required" }
+          # Branding patch already generated and validated the SanaDesk-specific runner.
+          # Copy it intact; do not rewrite the upstream runner a second time.
+          $runCmdSource = Join-Path $source 'ui\setup\service\run.cmd'
+          if (!(Test-Path -LiteralPath $runCmdSource)) {
+            throw "SanaDesk service runner was not generated: $runCmdSource"
+          }
+          $runCmdText = [System.IO.File]::ReadAllText($runCmdSource)
+          $relayEndpoint = "-r " + $env:SANADESK_SERVER_IP + ":9951"
+          foreach ($required in @(
+            'SanaDesk-ID',
+            'SanaDesk-Relay',
+            '-p 9950',
+            '-p 9951',
+            $relayEndpoint,
+            'nssm.exe',
+            'AppDirectory "%ROOT%"',
+            'DependOnService SanaDesk-Relay'
+          )) {
+            if (!$runCmdText.Contains($required)) {
+              throw "Generated SanaDesk service runner is missing required setting: $required"
+            }
           }
           [System.IO.File]::WriteAllText($runCmdPath, $runCmdText, [System.Text.Encoding]::ASCII)
           
