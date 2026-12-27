@@ -74,7 +74,7 @@ for old, new in desktop_replacements.items():
     desktop = desktop.replace(old, new)
 write(desktop_path, desktop)
 
-windows_service = r'''use std::{ffi::OsStr, process::Command};
+windows_service = r'''use std::{ffi::OsStr, os::windows::process::CommandExt, process::Command};
 
 use crate::{path, usecase::service::*};
 use derive_new::new;
@@ -166,12 +166,10 @@ impl IDesktopService for WindowsDesktopService {
 
 fn call(cmd: String) {
     Command::new("cmd")
+        .creation_flags(0x08000000)
         .current_dir(&path())
         .env("nssm", "service\\nssm.exe")
-        .arg("/c")
-        .arg("start")
-        .arg("cmd")
-        .arg("/c")
+        .args(["/D", "/S", "/C"])
         .arg(cmd)
         .output()
         .expect("cmd exec error!");
@@ -182,7 +180,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    match Command::new(program).args(args).output() {
+    match Command::new(program).creation_flags(0x08000000).args(args).output() {
         Ok(out) => String::from_utf8(out.stdout).unwrap_or("".to_owned()),
         Err(e) => e.to_string(),
     }
