@@ -510,14 +510,38 @@ if len(home_containers) != 1:
 home_container = home_containers[0]
 child_indent = home_container.group(2) + "    "
 logo_markup = (
-    child_indent + '<div style="width:*; height:72px; horizontal-align:center; margin-bottom:8px">\n'
-    + child_indent + '    <img src="res/logo-header.svg" style="width:220px; height:63px;"/>\n'
+    child_indent + '<div style="width:*; height:72px; flow:horizontal; horizontal-align:center; vertical-align:middle; margin-bottom:8px">\n'
+    + child_indent + f'    <img src="data:image/png;base64,{encoded}" style="width:60px; height:60px;"/>\n'
+    + child_indent + '    <span style="font-family:Segoe UI, Arial; font-size:25px; font-weight:600; color:#202124; margin-left:8px;">SanaDesk</span>\n'
     + child_indent + '</div>\n'
 )
-if 'src="res/logo-header.svg"' in sciter_ui:
+if 'src="data:image/png;base64,' in sciter_ui or 'src="res/logo-header.svg"' in sciter_ui:
     raise SystemExit("ERROR: Sciter Home logo has already been inserted")
 sciter_ui = sciter_ui[:home_container.end()] + logo_markup + sciter_ui[home_container.end():]
 write_text("src/ui/index.tis", sciter_ui)
+
+# Keep the Sciter Settings menu available like the x64 Flutter settings page.
+# The x86 build is a standard SanaDesk client, not a restricted custom client.
+replace_exact(
+    "src/ui/index.tis",
+    "const disable_settings = handler.is_disable_settings();",
+    "const disable_settings = false;",
+)
+
+# The legacy UI used red strikethrough text to represent an option that is OFF.
+# Keep the checkmark as the state indicator and use a neutral muted label instead,
+# matching the x64 Flutter switch's non-error appearance. The item remains clickable.
+replace_exact(
+    "src/ui/common.css",
+    """menu li.line-through, menu li.line-through :hover {
+  text-decoration-line: line-through;
+  color: red;
+}""",
+    """menu li.line-through, menu li.line-through :hover {
+  text-decoration-line: none;
+  color: color(lighter-text);
+}""",
+)
 
 # Remove the Powered by link from the Home pane in both desktop interfaces.
 replace_exact(
@@ -647,7 +671,12 @@ checks.update({
     "Sciter Home Powered-by link removed": "#powered-by" not in read_text("src/ui/index.tis") and "powered_by_me" not in read_text("src/ui/index.tis"),
     "Flutter Home logo enlarged": "maxWidth: 360, maxHeight: 100" in read_text("flutter/lib/common.dart"),
     "Flutter logo source enlarged": '("flutter/assets/logo.png", 120)' in Path(__file__).read_text(encoding="utf-8"),
-    "Sciter Home logo added": 'src="res/logo-header.svg"' in read_text("src/ui/index.tis"),
+    "Sciter Home logo embedded": 'src="data:image/png;base64,' in read_text("src/ui/index.tis") and 'src="res/logo-header.svg"' not in read_text("src/ui/index.tis"),
+    "Sciter settings are available": "const disable_settings = false;" in read_text("src/ui/index.tis"),
+    "Sciter off-state uses neutral style": """menu li.line-through, menu li.line-through :hover {
+      text-decoration-line: none;
+      color: color(lighter-text);
+    }""" in read_text("src/ui/common.css"),
     "Flutter About opens Support": "launchUrlString('" + support_url + "')" in read_text("flutter/lib/desktop/pages/desktop_setting_page.dart") and "translate('Support')" in read_text("flutter/lib/desktop/pages/desktop_setting_page.dart"),
     "Sciter About opens Support": "url='" + support_url + "'" in read_text("src/ui/index.tis") and 'translate("Support")' in read_text("src/ui/index.tis"),
     "Privacy label removed": "Privacy Statement" not in read_text("flutter/lib/desktop/pages/desktop_setting_page.dart") and "Privacy Statement" not in read_text("src/ui/index.tis"),
