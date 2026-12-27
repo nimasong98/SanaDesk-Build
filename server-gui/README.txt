@@ -105,7 +105,7 @@ ID / rendezvous: TCP+UDP 9950
 Relay:             TCP 9951
 WebSocket ID:      TCP 9952
 WebSocket Relay:   TCP 9953
-NAT test:          UDP 9949
+NAT test:          TCP 9949
 
 Change the Relay host in Settings when the endpoint changes. The key pair is
 not tied to the IP address and is not modified when the host changes.
