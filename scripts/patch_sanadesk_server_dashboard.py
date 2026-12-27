@@ -293,7 +293,7 @@ desktop_path = "ui/src/adapter/view/desktop.rs"
 desktop = read(desktop_path)
 if "fn get_server_dashboard()" not in desktop:
     desktop = desktop.replace(
-        "use std::{\n    os::windows::process::CommandExt,\n    process::exit,",
+        "use std::{\n    fs,\n    os::windows::process::CommandExt,\n    path::PathBuf,\n    process::{exit, Command},",
         "use std::{\n    fs,\n    path::PathBuf,\n    process::{exit, Command},",
         1,
     )
@@ -376,7 +376,7 @@ for marker in (".CodeMirror", "form>label", "SanaDesk management additions"):
         raise SystemExit(f"Original upstream CSS was not preserved: {marker}")
 if html_check.count("<textarea") != 1:
     raise SystemExit("The original CodeMirror textarea must remain the only textarea in the upstream window markup.")
-for marker in ("use std::os::windows::process::CommandExt", "creation_flags(0x08000000)"):
+for marker in ("os::windows::process::CommandExt", "creation_flags(0x08000000)"):
     if marker not in rust_check:
         raise SystemExit(f"Background process console suppression is missing: {marker}")
 for command in (
