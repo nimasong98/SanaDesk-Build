@@ -1,3 +1,4 @@
+# Revalidated in the destination SanaDesk repository after mirror migration.
 name: SanaDesk Official Server Desktop UI x64
 # CI builds the upstream Tauri server desktop UI with SanaDesk branding and ID/Relay services.
 
