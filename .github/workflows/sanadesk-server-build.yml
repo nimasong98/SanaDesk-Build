@@ -7,9 +7,6 @@ on:
         description: 'SanaDesk test/final server IP or hostname used by the launcher'
         required: true
         default: '192.168.20.36'
-  push:
-    branches:
-      - branding/sanadesk-full-branding
 
 permissions:
   contents: read

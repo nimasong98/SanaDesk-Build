@@ -12,6 +12,10 @@ on:
     branches:
       - main
       - branding/sanadesk-full-branding
+    paths:
+      - 'scripts/**'
+      - 'branding-assets/**'
+      - 'packaging/SanaDesk-x64.iss'
 
 permissions:
   contents: read

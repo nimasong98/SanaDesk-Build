@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - branding/sanadesk-full-branding
+    paths:
+      - 'scripts/**'
+      - 'branding-assets/**'
+      - 'packaging/SanaDesk-x86.iss'
   workflow_dispatch:
     inputs:
       server_ip:
