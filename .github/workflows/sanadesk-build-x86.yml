@@ -3,12 +3,9 @@ name: SanaDesk Windows x86 (Windows 7 legacy)
 on:
   push:
     branches:
-      - branding/sanadesk-full-branding
+      - branding/sanadesk-x86-ui-fixes
     paths:
-      - 'scripts/apply_sanadesk_defaults.py'
-      - 'scripts/apply_sanadesk_branding.py'
-      - 'branding-assets/**'
-      - 'packaging/SanaDesk-x86.iss'
+      - 'scripts/apply_sanadesk_x86_ui_fixes.py'
       - '.github/workflows/sanadesk-build-x86.yml'
   workflow_dispatch:
     inputs:
@@ -129,6 +126,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server-default patch failed' }
           python ..\scripts\apply_sanadesk_branding.py .
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk icon and UI branding patch failed' }
+          python ..\scripts\apply_sanadesk_x86_ui_fixes.py .
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk x86 Sciter theme patch failed' }
 
           python res\inline-sciter.py
           if ($LASTEXITCODE -ne 0) { throw 'Failed to generate the inline Sciter UI source' }
