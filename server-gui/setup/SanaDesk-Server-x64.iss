@@ -38,7 +38,7 @@ Name: "{autodesktop}\SanaDesk Server"; Filename: "{app}\{#AppExeName}"; Tasks: d
 
 [Run]
 Filename: "{sys}\cmd.exe"; Parameters: "/C ""{app}\service\install-services.cmd"""; StatusMsg: "Installing and starting SanaDesk ID and Relay Windows services..."; Flags: runhidden waituntilterminated
-Filename: "{app}\{#AppExeName}"; Description: "Launch SanaDesk Server"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Launch SanaDesk Server"; Flags: postinstall nowait skipifsilent runascurrentuser
 
 [UninstallRun]
 Filename: "{sys}\cmd.exe"; Parameters: "/C ""{app}\service\uninstall-services.cmd"""; StatusMsg: "Stopping and removing SanaDesk Windows services..."; Flags: runhidden waituntilterminated
