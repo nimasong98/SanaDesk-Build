@@ -13,7 +13,8 @@ on:
       - main
       - branding/sanadesk-full-branding
     paths:
-      - 'scripts/**'
+      - 'scripts/apply_sanadesk_defaults.py'
+      - 'scripts/apply_sanadesk_branding.py'
       - 'branding-assets/**'
       - 'packaging/SanaDesk-x64.iss'
 
