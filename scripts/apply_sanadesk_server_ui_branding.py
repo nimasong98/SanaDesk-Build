@@ -7,7 +7,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("server_source", type=Path)
-parser.add_argument("--server-ip", default="192.168.20.36")
+parser.add_argument("--server-ip", default="sanadesk.sanacosoft.com")
 args = parser.parse_args()
 root = args.server_source.resolve()
 host = args.server_ip.strip()

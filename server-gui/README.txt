@@ -36,7 +36,7 @@ Services
 
 Network
   - Live TCP and UDP listener checks from Windows netstat output.
-  - TCP/UDP 9950, TCP 9951, TCP 9952, TCP 9953 and UDP 9949.
+  - TCP/UDP 9950, TCP 9951, TCP 9952, TCP 9953 and TCP 9949.
   - Shows status and bound local address for every configured port.
   - Local listening is not a test of firewall/router reachability.
 
@@ -100,7 +100,7 @@ Requirements
 
 Test defaults
 -------------
-Test server endpoint: 192.168.20.36
+Test server endpoint: sanadesk.sanacosoft.com
 ID / rendezvous: TCP+UDP 9950
 Relay:             TCP 9951
 WebSocket ID:      TCP 9952
