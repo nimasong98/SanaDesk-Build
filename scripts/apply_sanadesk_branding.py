@@ -99,8 +99,8 @@ tray = ROOT / "res/tray-icon.ico"
 tray.parent.mkdir(parents=True, exist_ok=True)
 master.resize((32, 32), Image.Resampling.LANCZOS).save(tray, format="ICO", sizes=[(32, 32)])
 
-# SVG fallbacks and the Sciter header logo use the supplied emblem. The wordmark
-# is plain SanaDesk text; no third-party brand name or web font is used.
+# SVG fallbacks use the supplied SanaDesk emblem. Sciter Home embeds the same
+# square emblem asset used by Flutter's Home logo; no external resource path is used.
 encoded = base64.b64encode(png_bytes).decode("ascii")
 square_svg = (
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
@@ -510,9 +510,8 @@ if len(home_containers) != 1:
 home_container = home_containers[0]
 child_indent = home_container.group(2) + "    "
 logo_markup = (
-    child_indent + '<div style="width:*; height:72px; flow:horizontal; horizontal-align:center; vertical-align:middle; margin-bottom:8px">\n'
-    + child_indent + f'    <img src="data:image/png;base64,{encoded}" style="width:60px; height:60px;"/>\n'
-    + child_indent + '    <span style="font-family:Segoe UI, Arial; font-size:25px; font-weight:600; color:#202124; margin-left:8px;">SanaDesk</span>\n'
+    child_indent + '<div style="width:*; height:112px; horizontal-align:center; vertical-align:middle; margin-bottom:8px">\n'
+    + child_indent + f'    <img src="data:image/png;base64,{encoded}" style="width:100px; height:100px;"/>\n'
     + child_indent + '</div>\n'
 )
 if 'src="data:image/png;base64,' in sciter_ui or 'src="res/logo-header.svg"' in sciter_ui:
