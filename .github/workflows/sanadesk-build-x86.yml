@@ -9,6 +9,7 @@ on:
       - 'scripts/apply_sanadesk_branding.py'
       - 'branding-assets/**'
       - 'packaging/SanaDesk-x86.iss'
+      - '.github/workflows/sanadesk-build-x86.yml'
   workflow_dispatch:
     inputs:
       server_ip:
@@ -221,10 +222,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
           }
           if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup compiler was not found: $iscc" }
-          $innoVersion = (Get-Item -LiteralPath $iscc).VersionInfo.FileVersion
-          Write-Host "Using Inno Setup compiler version $innoVersion"
-          & $iscc /?
-          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compiler self-check failed' }
+          $isccInfo = Get-Item -LiteralPath $iscc
+          if ($isccInfo.Length -lt 1048576) { throw "Inno Setup compiler appears incomplete: $($isccInfo.Length) bytes" }
+          $innoVersion = $isccInfo.VersionInfo.FileVersion
+          Write-Host "Verified Inno Setup 6 compiler file: $iscc (version metadata: $innoVersion; $($isccInfo.Length) bytes)"
+          # Do not call ISCC.exe with /? here: Inno Setup's help output returns
+          # a non-zero process exit code. The actual installer compilation below
+          # is the authoritative functional check.
 
       - name: Build SanaDesk self-extracting portable executable
         working-directory: source
