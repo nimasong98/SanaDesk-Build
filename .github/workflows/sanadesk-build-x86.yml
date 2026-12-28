@@ -7,6 +7,7 @@ on:
     paths:
       - 'scripts/apply_sanadesk_x86_ui_fixes.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
+      - 'packaging/SanaDesk-x86.iss'
       - '.github/workflows/sanadesk-build-x86.yml'
   workflow_dispatch:
     inputs:
