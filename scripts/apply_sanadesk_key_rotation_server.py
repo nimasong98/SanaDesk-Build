@@ -892,6 +892,8 @@ checks = (
     (common, "apply_acl(&[\"/reset\"])?;", "existing explicit Windows ACL entries are not reset"),
     (common, "apply_acl(&[\"/setowner\", \"*S-1-5-18\"])?;", "Windows private-key owner is not SYSTEM"),
     (common, "set_windows_private_key_permissions(&path)?;", "Windows key/epoch file ACL application is missing"),
+    (common, "set_windows_private_key_permissions(&path)?;\\n    writeln!(file, \"{epoch}\")?;", "Windows ACL is not applied to the epoch ledger before its generation is committed"),
+    (common, "set_windows_private_key_permissions(&path)?;\\n        file.write_all(contents)", "Windows ACL is not applied before writing newly-created private-key material"),
     (rv, "SanaDesk root-key mismatch", "server root-key startup check missing"),
     (rv, "Ignoring the configured key override", "root-key command-line/.env override is not ignored in favour of id_ed25519"),
     (rv, "active_key: Arc<RwLock<SanaDeskActiveKey>>", "shared active-key state missing"),
