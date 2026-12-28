@@ -84,6 +84,25 @@ new_mediator = '''                let servers = Config::get_rendezvous_servers()
                             break;
                         }
                         Err(err) => {
+                            let error_chain = format!("{:#}", err).to_ascii_lowercase();
+                            // Never downgrade to the IP route for an identity,
+                            // licence, or cryptographic verification failure.
+                            let non_transport_failure = [
+                                "certificate", "signature", "public key", "key mismatch",
+                                "uuid mismatch", "license mismatch", "licence mismatch",
+                                "not deployed", "too frequent", "permission denied",
+                            ]
+                            .iter()
+                            .any(|marker| error_chain.contains(marker));
+                            if non_transport_failure {
+                                log::error!(
+                                    "SanaDesk endpoint {} rejected the session for a non-transport reason; refusing endpoint fallback: {:#}",
+                                    host,
+                                    err
+                                );
+                                connected_endpoint = true;
+                                break;
+                            }
                             #[cfg(target_os = "macos")]
                             if crate::platform::is_host_unreachable_error(&err) {
                                 *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
@@ -554,6 +573,7 @@ checks = (
     (mediator, "Trying SanaDesk rendezvous endpoint in configured priority order", "sequential primary-first mediator loop missing"),
     (mediator, "MAX_ENDPOINT_FAILS: i64 = 8", "UDP no-response failover threshold missing"),
     (mediator, "did not answer {} consecutive UDP registrations", "UDP outage does not trigger endpoint failover"),
+    (mediator, "non_transport_failure", "cryptographic/authentication failures are not separated from transport failover"),
     (common, "9949.sanacosoft.ir:9949", "NAT TCP service-specific hostname missing"),
     (common, "endpoint_pairs", "NAT TCP probes do not walk primary/backup endpoint pairs"),
     (common, "NAT TCP probe to {} failed", "NAT TCP fallback error path missing"),
