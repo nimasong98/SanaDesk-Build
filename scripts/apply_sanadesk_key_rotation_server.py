@@ -97,41 +97,7 @@ patch_once(
 )
 patch_once(
     common_rel,
-    "const MAX_KEY_SYMLINKS: usize = 40;
-
-#[cfg(windows)]
-fn set_windows_private_key_permissions(path: &Path) -> ResultType<()> {
-    use std::process::Command;
-
-    let executable = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .map(|root| root.join("System32").join("icacls.exe"))
-        .unwrap_or_else(|| PathBuf::from("icacls.exe"));
-    let output = Command::new(executable)
-        .arg(path)
-        .args([
-            "/inheritance:r",
-            "/grant:r",
-            "*S-1-5-18:F",
-            "*S-1-5-32-544:F",
-        ])
-        .output()
-        .context("Failed to execute icacls.exe to protect SanaDesk private key")?;
-    hbb_common::anyhow::ensure!(
-        output.status.success(),
-        "icacls failed to protect {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn set_windows_private_key_permissions(_path: &Path) -> ResultType<()> {
-    Ok(())
-}
-
-",
+    "const MAX_KEY_SYMLINKS: usize = 40;",
     f"""const MAX_KEY_SYMLINKS: usize = 40;
 
 /// The client-pinned Ed25519 root key. Its private key remains id_ed25519 and
@@ -399,6 +365,44 @@ pub fn load_or_rotate_sanadesk_active_key(
         );
     }}
     Ok(active)
+}
+""",
+)
+patch_once(
+    common_rel,
+    "const MAX_KEY_SYMLINKS: usize = 40;",
+    """const MAX_KEY_SYMLINKS: usize = 40;
+
+#[cfg(windows)]
+fn set_windows_private_key_permissions(path: &Path) -> ResultType<()> {
+    use std::process::Command;
+
+    let executable = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .map(|root| root.join("System32").join("icacls.exe"))
+        .unwrap_or_else(|| PathBuf::from("icacls.exe"));
+    let output = Command::new(executable)
+        .arg(path)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:F",
+            "*S-1-5-32-544:F",
+        ])
+        .output()
+        .context("Failed to execute icacls.exe to protect SanaDesk private key")?;
+    hbb_common::anyhow::ensure!(
+        output.status.success(),
+        "icacls failed to protect {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn set_windows_private_key_permissions(_path: &Path) -> ResultType<()> {
+    Ok(())
 }
 """,
 )
