@@ -96,20 +96,31 @@ patch_once(
     #[serde(default, deserialize_with = "deserialize_string")]
     sanadesk_active_server_key: String,
     #[serde(default)]
-    sanadesk_active_server_key_epoch: u64,""",
+    sanadesk_active_server_key_epoch: u64,
+    // Preserve a bounded history for handshakes already in flight during rotation.
+    #[serde(default)]
+    sanadesk_previous_server_keys: Vec<String>,""",
 )
 patch_once(
     config_rel,
     """    pub fn get_host_key_confirmed(host: &str) -> bool {""",
     """    /// Returns the last root-certified SanaDesk operational signing key.
     /// Falls back to the immutable embedded root for old servers and first contact.
-    pub fn get_sanadesk_server_signing_key(root_key: &str) -> String {
+    pub fn get_sanadesk_server_signing_keys(root_key: &str) -> Vec<String> {
         let config = CONFIG.read().unwrap();
-        if config.sanadesk_active_server_key.is_empty() {
-            root_key.to_owned()
-        } else {
-            config.sanadesk_active_server_key.clone()
+        let mut keys = Vec::new();
+        if !config.sanadesk_active_server_key.is_empty() {
+            keys.push(config.sanadesk_active_server_key.clone());
         }
+        for key in config.sanadesk_previous_server_keys.iter().rev() {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        if keys.is_empty() {
+            keys.push(root_key.to_owned());
+        }
+        keys
     }
 
     /// Persists an operational key only after its certificate was verified.
@@ -141,6 +152,18 @@ patch_once(
             && config.sanadesk_active_server_key_epoch == epoch
         {
             return Ok(false);
+        }
+        if !config.sanadesk_active_server_key.is_empty()
+            && config.sanadesk_active_server_key != key
+            && !config.sanadesk_previous_server_keys.contains(&config.sanadesk_active_server_key)
+        {
+            config.sanadesk_previous_server_keys
+                .push(config.sanadesk_active_server_key.clone());
+            const MAX_PREVIOUS_KEYS: usize = 8;
+            if config.sanadesk_previous_server_keys.len() > MAX_PREVIOUS_KEYS {
+                let excess = config.sanadesk_previous_server_keys.len() - MAX_PREVIOUS_KEYS;
+                config.sanadesk_previous_server_keys.drain(0..excess);
+            }
         }
         config.sanadesk_active_server_key = key.to_owned();
         config.sanadesk_active_server_key_epoch = epoch;
@@ -291,14 +314,15 @@ patch_once(
     """        // Keep the embedded root as the licence/authentication key. The
         // operational key is used only to verify new SanaDesk peer identities.
         let root_key = if key.is_empty() { config::RS_PUB_KEY } else { key };
-        let active_key = Config::get_sanadesk_server_signing_key(root_key);
+        let active_keys = Config::get_sanadesk_server_signing_keys(root_key);
         let mut signing_keys = Vec::new();
-        if let Some(active_pk) = get_rs_pk(&active_key) {
-            signing_keys.push(active_pk);
+        for active_key in &active_keys {
+            if let Some(active_pk) = get_rs_pk(active_key) {
+                signing_keys.push(active_pk);
+            }
         }
-        // Try the root as a compatibility fallback for old servers and for
-        // clients that have cached an operational key but reach an old server.
-        if active_key != root_key {
+        // Try the immutable root as a compatibility fallback for old servers.
+        if !active_keys.iter().any(|active_key| active_key == root_key) {
             if let Some(root_pk) = get_rs_pk(root_key) {
                 signing_keys.push(root_pk);
             }
@@ -348,6 +372,8 @@ checks = (
     (proto, "ServerKeyCertificate server_key_certificate = 14;", "peer-response certificate fields are missing"),
     (proto, "uint64 expires_at = 5;", "certificate expiration is missing"),
     (config, "sanadesk_active_server_key_epoch: u64", "persistent active-key generation is missing"),
+    (config, "sanadesk_previous_server_keys: Vec<String>", "in-flight key-rotation history is missing"),
+    (config, "MAX_PREVIOUS_KEYS: usize = 8", "bounded previous-key retention is missing"),
     (config, "SanaDesk server-key rollback rejected", "anti-rollback check is missing"),
     (config, "Do not clear key_confirmed or keys_confirmed", "root confirmation must survive active-key rotation"),
     (common, "sign::verify(&certificate.signature, &root_pk)", "root signature verification is missing"),
@@ -358,6 +384,7 @@ checks = (
     (client, "ph.server_key_certificate.as_ref()", "PunchHoleResponse certificate is not processed"),
     (client, "rr.server_key_certificate.as_ref()", "RelayResponse certificate is not processed"),
     (client, "let root_key = if key.is_empty()", "root and operational verification keys are not separated"),
+    (client, "Config::get_sanadesk_server_signing_keys(root_key)", "previous certified signing keys are not considered"),
     (client, "for rs_pk in &signing_keys", "root fallback for old servers is missing"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
