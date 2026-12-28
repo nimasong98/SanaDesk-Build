@@ -34,4 +34,6 @@ Name: "{autoprograms}\SanaDesk"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\SanaDesk"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
+; Install/register the Windows service before opening the client UI.
+Filename: "{app}\{#AppExeName}"; Parameters: "--install-service"; StatusMsg: "Registering SanaDesk Windows service..."; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExeName}"; Description: "Launch SanaDesk"; Flags: postinstall nowait skipifsilent
