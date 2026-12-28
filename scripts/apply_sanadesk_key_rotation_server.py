@@ -656,8 +656,8 @@ startup_block = r"""        if !Path::new("id_ed25519").is_file() {
             );
         }
         if !key.is_empty() && key != "-" && key != "_" {
-            bail!(
-                "SanaDesk ID Server does not accept a root-key override from .env or command line. The pinned root must be loaded from id_ed25519."
+            log::warn!(
+                "Ignoring the configured key override; SanaDesk always loads its pinned root identity from id_ed25519."
             );
         }
         let (key, sk) = Self::get_server_sk("-")?;
@@ -893,7 +893,7 @@ checks = (
     (common, "apply_acl(&[\"/setowner\", \"*S-1-5-18\"])?;", "Windows private-key owner is not SYSTEM"),
     (common, "set_windows_private_key_permissions(&path)?;", "Windows key/epoch file ACL application is missing"),
     (rv, "SanaDesk root-key mismatch", "server root-key startup check missing"),
-    (rv, "does not accept a root-key override", "root-key command-line/.env override is not disabled"),
+    (rv, "Ignoring the configured key override", "root-key command-line/.env override is not ignored in favour of id_ed25519"),
     (rv, "active_key: Arc<RwLock<SanaDeskActiveKey>>", "shared active-key state missing"),
     (rv, "server_key_certificate: MessageField::from_option(Some(self.current_server_key_certificate().await))", "registration certificate is missing"),
     (rv, "self.get_signed_peer_identity(&rr.version", "RelayResponse is not dual-signed"),
