@@ -20,7 +20,7 @@ SCRIPT_ROOT = Path(__file__).resolve().parent.parent
 ASSET_B64 = SCRIPT_ROOT / "branding-assets" / "SanaDesk-Icon-384.png.b64"
 SERVER_HOST = os.environ.get("SANADESK_SERVER_IP", "sanadesk.sanacosoft.com").strip()
 SERVER_ENDPOINT = f"{SERVER_HOST}:9950"
-PUBLIC_KEY = "O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4="
+PUBLIC_KEY = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
 
 def read_text(rel: str) -> str:
     p = ROOT / rel

@@ -5,6 +5,9 @@ on:
     branches:
       - branding/sanadesk-x86-ui-fixes
     paths:
+      - 'scripts/apply_sanadesk_defaults.py'
+      - 'scripts/apply_sanadesk_branding.py'
+      - 'branding-assets/**'
       - 'scripts/apply_sanadesk_x86_ui_fixes.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
       - 'packaging/SanaDesk-x86.iss'
@@ -154,7 +157,7 @@ jobs:
           $config = Get-Content -LiteralPath 'libs\hbb_common\src\config.rs' -Raw
           foreach ($required in @(
             ('"' + $env:SANADESK_SERVER_IP + ':9950"'),
-            '"O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4="',
+            '"szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="',
             'RENDEZVOUS_PORT: i32 = 9950',
             'RELAY_PORT: i32 = 9951',
             'WS_RENDEZVOUS_PORT: i32 = 9952',
@@ -280,7 +283,7 @@ jobs:
             'UI: Sciter legacy interface (not Flutter)'
             "Server ID: $($env:SANADESK_SERVER_IP):9950"
             "Relay: $($env:SANADESK_SERVER_IP):9951"
-            'Public key: O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4='
+            'Public key: szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU='
             'Compatibility target: Windows 7 SP1 x86 and later; runtime validation on an actual Windows 7 x86 machine is still required.'
             'Installer: SanaDesk-Setup-x86.exe (install/uninstall wizard).'
             'Portable executable: SanaDesk-1.5.5-x86-Portable.exe (self-extracting; no installation).'
