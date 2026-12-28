@@ -15,7 +15,7 @@ server_host = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
 if not server_host or len(server_host) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", server_host):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP: {server_host!r}")
 server_endpoint = f"{server_host}:9950"
-public_key = "O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4="
+public_key = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
 
 def patch(rel: str, old: str, new: str) -> None:
     path = root / rel
