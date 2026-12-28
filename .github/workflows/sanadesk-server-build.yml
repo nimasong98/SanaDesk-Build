@@ -62,12 +62,23 @@ jobs:
           $bad = @(git -C $source submodule status --recursive | Where-Object { $_ -match '^[+-U]' })
           if ($bad.Count -gt 0) { throw ('Server submodules are not pinned: ' + ($bad -join '; ')) }
 
-      - name: Apply SanaDesk server name, IP defaults and ports
+      - name: Set up Python for deterministic SanaDesk source patches
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Apply SanaDesk defaults, server-assigned IDs and key rotation
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          python -m py_compile scripts\apply_sanadesk_server_defaults.py scripts\apply_sanadesk_server_id_allocator.py scripts\apply_sanadesk_key_rotation_server.py
+          if ($LASTEXITCODE -ne 0) { throw 'A SanaDesk server patch script has a Python syntax error' }
           python scripts\apply_sanadesk_server_defaults.py server-source
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server configuration patch failed' }
+          python scripts\apply_sanadesk_server_id_allocator.py server-source
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server-assigned ID patch failed' }
+          python scripts\apply_sanadesk_key_rotation_server.py server-source
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server operational-key rotation patch failed' }
 
       - name: Build SanaDesk server binaries
         shell: pwsh
@@ -221,7 +232,7 @@ jobs:
 
           echo Installing SanaDesk ID service...
           set "SANADESK_SERVER_IP=__SANADESK_SERVER_IP__"
-          "%~dp0nssm.exe" install SanaDesk-ID "%~dp0SanaDesk-ID.exe" -p 9950 -r "%SANADESK_SERVER_IP%:9951"
+          "%~dp0nssm.exe" install SanaDesk-ID "%~dp0SanaDesk-ID.exe" -p 9950 -r "9951.sanacosoft.ir:9951"
           if errorlevel 1 goto install_failed
           "%~dp0nssm.exe" set SanaDesk-ID DisplayName "SanaDesk ID Server"
           "%~dp0nssm.exe" set SanaDesk-ID Description "SanaDesk ID and rendezvous service."
@@ -295,15 +306,15 @@ jobs:
             'Architecture: x64 / x86_64-pc-windows-msvc'
             "Test server IP: $($env:SANADESK_SERVER_IP)"
             'ID/Rendezvous: TCP+UDP 9950'
-            'Relay: TCP 9951'
-            'WebSocket ID: TCP 9952'
-            'WebSocket Relay: TCP 9953'
-            'NAT test: UDP 9949'
+            'Relay primary: 9951.sanacosoft.ir:9951; IP backup: 37.255.254.139:9951'
+            'WebSocket ID: 9952.sanacosoft.ir (TLS reverse proxy) / IP fallback TCP 9952'
+            'WebSocket Relay: 9953.sanacosoft.ir (TLS reverse proxy) / IP fallback TCP 9953'
+            'NAT test: TCP 9949; UDP 9950'
             'Windows services: SanaDesk-ID and SanaDesk-Relay'
             'Startup: Automatic (both services start at boot; ID depends on Relay)'
             'Recovery: NSSM restarts the server process after an unexpected exit'
             'Logs: .\logs\SanaDesk-*.log (10 MiB rotating logs)'
-            'Expected existing public key: O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4='
+            'Expected existing public key: szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU='
             'Preserve the existing id_ed25519 and id_ed25519.pub files. They are never bundled.'
             'The service installer refuses to run unless both existing key files are present.'
           ) | Set-Content -LiteralPath (Join-Path $out 'BUILD_INFO.txt') -Encoding utf8
