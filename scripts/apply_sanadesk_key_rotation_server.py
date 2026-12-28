@@ -560,6 +560,49 @@ mod sanadesk_key_rotation_tests {
     }
 
     #[test]
+    fn legacy_and_operational_idpk_signatures_cover_the_same_identity() {
+        use hbb_common::{message_proto::IdPk, protobuf::Message as _};
+
+        let (root_public, root_secret) = sign::gen_keypair();
+        let (active_public, active_secret) = sign::gen_keypair();
+        let idpk = IdPk {
+            id: "1234567890".to_owned(),
+            pk: active_public.0.to_vec(),
+            ..Default::default()
+        };
+        let payload = idpk.write_to_bytes().unwrap();
+
+        let legacy_signature = sign::sign(&payload, &root_secret);
+        let operational_signature = sign::sign(&payload, &active_secret);
+
+        assert_eq!(
+            sign::verify(&legacy_signature, &root_public).unwrap(),
+            payload
+        );
+        assert_eq!(
+            sign::verify(&operational_signature, &active_public).unwrap(),
+            payload
+        );
+
+        let certificate = sign_sanadesk_key_certificate(
+            &root_secret,
+            1,
+            1_700_000_000,
+            1_700_000_000 + SANADESK_CERT_VALIDITY_SECS,
+            &active_public.0,
+        );
+        let mut certificate_payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
+        certificate_payload.extend_from_slice(&certificate.epoch.to_le_bytes());
+        certificate_payload.extend_from_slice(&certificate.issued_at.to_le_bytes());
+        certificate_payload.extend_from_slice(&certificate.expires_at.to_le_bytes());
+        certificate_payload.extend_from_slice(&certificate.public_key);
+        assert_eq!(
+            sign::verify(&certificate.signature, &root_public).unwrap(),
+            certificate_payload
+        );
+    }
+
+    #[test]
     fn missing_latest_active_key_never_resets_the_epoch() {
         let directory = tempdir().unwrap();
         let (_, root_secret) = sign::gen_keypair();
@@ -827,6 +870,7 @@ checks = (
     (common, "load_or_rotate_sanadesk_active_key", "active-key lifecycle missing"),
     (common, "operational_key_persists_and_rotates_after_365_days", "operational-key lifecycle unit test is missing"),
     (common, "missing_latest_active_key_never_resets_the_epoch", "active-key rollback recovery unit test is missing"),
+    (common, "legacy_and_operational_idpk_signatures_cover_the_same_identity", "dual-signature identity consistency test is missing"),
     (common, "torn_epoch_ledger_tail_is_truncated_to_last_committed_generation", "torn epoch-ledger recovery test is missing"),
     (common, "let complete_len = if contents.ends_with", "torn epoch-ledger recovery logic is missing"),
     (common, "create_private_key_file", "create-only private-key storage missing"),
