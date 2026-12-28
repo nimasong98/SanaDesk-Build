@@ -590,10 +590,12 @@ patch_once(
                 let up_cloned = udp_port.clone();
                 let socket_cloned = socket.clone();
                 let mut server_addrs = vec![addr];
+                let udp_ip_backup = SocketAddr::from(([37, 255, 254, 139], 9950));
                 if rendezvous_server.eq_ignore_ascii_case("9950.sanacosoft.ir:9950")
                     && socket.local_addr().map(|local| local.is_ipv4()).unwrap_or(false)
+                    && !server_addrs.contains(&udp_ip_backup)
                 {
-                    server_addrs.push(SocketAddr::from(([37, 255, 254, 139], 9950)));
+                    server_addrs.push(udp_ip_backup);
                 }
                 let func = async move {
                     allow_err!(test_udp_uat(socket_cloned, server_addrs, up_cloned, stop_udp_rx).await);
