@@ -15,6 +15,7 @@ on:
     paths:
       - 'scripts/apply_sanadesk_defaults.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
+      - 'scripts/apply_sanadesk_key_rotation.py'
       - 'scripts/apply_sanadesk_branding.py'
       - 'branding-assets/**'
       - 'packaging/SanaDesk-x64.iss'
@@ -197,10 +198,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m py_compile scripts\apply_sanadesk_server_assigned_ids.py
-          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID patch script has a Python syntax error' }
+          python -m py_compile scripts\apply_sanadesk_server_assigned_ids.py scripts\apply_sanadesk_key_rotation.py
+          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID or key-rotation patch script has a Python syntax error' }
           python scripts\apply_sanadesk_server_assigned_ids.py source
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID client patch failed' }
+          python scripts\apply_sanadesk_key_rotation.py source
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk operational-key rotation client patch failed' }
 
       - name: Install LLVM 15.0.6
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
