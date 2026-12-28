@@ -422,6 +422,31 @@ patch_once(
                 }
             };''',
 )
+
+patch_once(
+    client_rel,
+    '''            if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
+                secure_tcp(&mut socket, key).await?;
+            }''',
+    '''            if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
+                if let Err(err) = secure_tcp(&mut socket, key).await {
+                    let message = format!("{:#}", err).to_ascii_lowercase();
+                    if [
+                        "certificate", "signature verification", "failed to verify",
+                        "verification failed", "invalid signature", "public key mismatch",
+                        "key mismatch", "hostname mismatch", "unknown issuer",
+                    ]
+                    .iter()
+                    .any(|marker| message.contains(marker))
+                    {
+                        bail!("Refusing rendezvous IP fallback after secure key verification failure: {}", err);
+                    }
+                    last_transport_error = Some(format!("{} secure handshake: {}", endpoint, err));
+                    continue;
+                }
+            }''',
+)
+
 patch_once(
     client_rel,
     '''            socket.send(&msg_out).await?;
@@ -925,6 +950,7 @@ checks = (
     (common, "NAT TCP probe to {} failed", "NAT TCP fallback error path missing"),
     (client, "Relay endpoint {} failed", "relay connection does not have fallback"),
     (client, "rendezvous_candidates", "relay request does not retry rendezvous endpoints"),
+    (client, "secure handshake:", "rendezvous secure-handshake transport errors are not retried on backup"),
     (client, "has_sanadesk_primary", "cached relay endpoint can bypass the SanaDesk primary domain"),
     (client, "Refusing to downgrade the rendezvous transport", "rendezvous TLS/key verification can silently downgrade to IP transport"),
     (client, "Refusing to downgrade relay WebSocket TLS", "relay TLS/key verification can silently downgrade to IP transport"),
