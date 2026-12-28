@@ -125,12 +125,21 @@ patch_once(
 
     /// Persists an operational key only after its certificate was verified.
     /// A generation can never be rolled back or rebound to a different key.
-    pub fn set_sanadesk_active_server_key(key: &str, epoch: u64) -> Result<bool, String> {
+    pub fn set_sanadesk_active_server_key(
+        key: &str,
+        epoch: u64,
+    ) -> Result<bool, String> {
         if key.is_empty() || epoch == 0 {
             return Err("empty SanaDesk operational key or invalid generation".to_owned());
         }
         let mut config = CONFIG.write().unwrap();
         if epoch < config.sanadesk_active_server_key_epoch {
+            // A response for an already-in-flight connection may arrive after a
+            // newer certificate. Accept only the immediately previous key already
+            // pinned in local history; never change the active generation backwards.
+            if config.sanadesk_previous_server_keys.iter().any(|known| known == key) {
+                return Ok(false);
+            }
             return Err(format!(
                 "SanaDesk server-key rollback rejected: received generation {}, stored {}",
                 epoch, config.sanadesk_active_server_key_epoch
@@ -159,7 +168,9 @@ patch_once(
         {
             config.sanadesk_previous_server_keys
                 .push(config.sanadesk_active_server_key.clone());
-            const MAX_PREVIOUS_KEYS: usize = 8;
+            // The previous generation is retained only for the 35-day
+            // certificate overlap. Older certs are expired by validation.
+            const MAX_PREVIOUS_KEYS: usize = 1;
             if config.sanadesk_previous_server_keys.len() > MAX_PREVIOUS_KEYS {
                 let excess = config.sanadesk_previous_server_keys.len() - MAX_PREVIOUS_KEYS;
                 config.sanadesk_previous_server_keys.drain(0..excess);
@@ -235,8 +246,11 @@ pub fn accept_sanadesk_server_key_certificate(
         .as_secs();
     let (key, epoch) =
         verify_sanadesk_server_key_certificate(certificate, config::RS_PUB_KEY, now)?;
-    let changed = Config::set_sanadesk_active_server_key(&key, epoch)
-        .map_err(|message| anyhow!(message))?;
+    let changed = Config::set_sanadesk_active_server_key(
+        &key,
+        epoch,
+    )
+    .map_err(|message| anyhow!(message))?;
     if changed {
         log::info!(
             "Accepted SanaDesk ID-server operational signing key generation {}",
@@ -252,12 +266,20 @@ pub fn select_sanadesk_peer_signature(
     certificate: Option<&ServerKeyCertificate>,
     operational_signature: &[u8],
     legacy_root_signature: &[u8],
+    expected_peer_id: &str,
 ) -> ResultType<Vec<u8>> {
     match certificate {
         Some(certificate) => {
             accept_sanadesk_server_key_certificate(certificate)?;
             if operational_signature.is_empty() {
                 bail!("SanaDesk server sent a key certificate without an operational peer signature");
+            }
+            let active_key = get_rs_pk(&base64::encode(&certificate.public_key))
+                .ok_or_else(|| anyhow!("Invalid SanaDesk operational public key"))?;
+            let (signed_peer_id, _) = decode_id_pk(operational_signature, &active_key)
+                .map_err(|_| anyhow!("SanaDesk operational peer signature is invalid"))?;
+            if signed_peer_id != expected_peer_id {
+                bail!("SanaDesk operational signature is for a different peer ID");
             }
             Ok(operational_signature.to_vec())
         }
@@ -338,7 +360,7 @@ patch_once(
     #[test]
     fn legacy_server_signature_remains_available_without_certificate() {
         let legacy = b"legacy-root-signed-idpk";
-        let selected = select_sanadesk_peer_signature(None, b"", legacy).unwrap();
+        let selected = select_sanadesk_peer_signature(None, b"", legacy, "legacy-peer").unwrap();
         assert_eq!(selected.as_slice(), &legacy[..]);
     }""",
 )
@@ -364,6 +386,7 @@ patch_once(
                                 ph.server_key_certificate.as_ref(),
                                 &ph.sanadesk_pk,
                                 &ph.pk,
+                                &peer,
                             )?;""",
 )
 patch_once(
@@ -373,6 +396,7 @@ patch_once(
                             rr.server_key_certificate.as_ref(),
                             &rr.sanadesk_pk,
                             rr.pk(),
+                            &peer,
                         )?;""",
 )
 patch_once(
@@ -451,6 +475,8 @@ checks = (
     (common, "SanaDesk-ID-Key-Certificate-v1\\0", "certificate domain separation is missing"),
     (common, "certificate.expires_at <= now", "certificate expiration validation is missing"),
     (common, "select_sanadesk_peer_signature", "peer signature selection is missing"),
+    (common, "decode_id_pk(operational_signature, &active_key)", "active peer assertion is not cryptographically verified"),
+    (common, "already-in-flight connection", "older certified key overlap is not supported"),
     (common, "sanadesk_key_certificate_is_root_authenticated_and_time_limited", "certificate validation unit test is missing"),
     (common, "legacy_server_signature_remains_available_without_certificate", "legacy compatibility unit test is missing"),
     (mediator, "accept_sanadesk_server_key_certificate(certificate)?", "RegisterPkResponse does not update the active key"),
