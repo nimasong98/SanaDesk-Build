@@ -97,7 +97,41 @@ patch_once(
 )
 patch_once(
     common_rel,
-    "const MAX_KEY_SYMLINKS: usize = 40;",
+    "const MAX_KEY_SYMLINKS: usize = 40;
+
+#[cfg(windows)]
+fn set_windows_private_key_permissions(path: &Path) -> ResultType<()> {
+    use std::process::Command;
+
+    let executable = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .map(|root| root.join("System32").join("icacls.exe"))
+        .unwrap_or_else(|| PathBuf::from("icacls.exe"));
+    let output = Command::new(executable)
+        .arg(path)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:F",
+            "*S-1-5-32-544:F",
+        ])
+        .output()
+        .context("Failed to execute icacls.exe to protect SanaDesk private key")?;
+    hbb_common::anyhow::ensure!(
+        output.status.success(),
+        "icacls failed to protect {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn set_windows_private_key_permissions(_path: &Path) -> ResultType<()> {
+    Ok(())
+}
+
+",
     f"""const MAX_KEY_SYMLINKS: usize = 40;
 
 /// The client-pinned Ed25519 root key. Its private key remains id_ed25519 and
@@ -368,6 +402,56 @@ pub fn load_or_rotate_sanadesk_active_key(
 }
 """,
 )
+patch_once(
+    common_rel,
+    """        #[cfg(unix)]
+        set_private_key_permissions(&file, true)?;
+        file.write_all(contents)""",
+    """        #[cfg(unix)]
+        set_private_key_permissions(&file, true)?;
+        #[cfg(windows)]
+        set_windows_private_key_permissions(&path)?;
+        file.write_all(contents)""",
+)
+patch_once(
+    common_rel,
+    """        Ok(mut file) => {
+            #[cfg(unix)]
+            set_private_key_permissions(&file, false)?;""",
+    """        Ok(mut file) => {
+            #[cfg(unix)]
+            set_private_key_permissions(&file, false)?;
+            #[cfg(windows)]
+            set_windows_private_key_permissions(&resolve_key_path(Path::new(sk_file))?)?;""",
+)
+patch_once(
+    common_rel,
+    """    let path = dir.join(SANADESK_ACTIVE_EPOCH_LEDGER);
+    let contents = match fs::read_to_string(&path) {""",
+    """    let path = dir.join(SANADESK_ACTIVE_EPOCH_LEDGER);
+    if path.exists() {
+        set_windows_private_key_permissions(&path)?;
+    }
+    let contents = match fs::read_to_string(&path) {""",
+)
+patch_once(
+    common_rel,
+    """        .open(&path)
+        .with_context(|| format!("Failed to open {}", path.display()))?;
+    writeln!(file, "{}")?;""",
+    """        .open(&path)
+        .with_context(|| format!("Failed to open {}", path.display()))?;
+    set_windows_private_key_permissions(&path)?;
+    writeln!(file, "{}")?;""",
+)
+patch_once(
+    common_rel,
+    """    let path = sanadesk_active_key_path(dir, epoch);
+    let contents = fs::read_to_string(&path)""",
+    """    let path = sanadesk_active_key_path(dir, epoch);
+    set_windows_private_key_permissions(&path)?;
+    let contents = fs::read_to_string(&path)""",
+)
 
 rv_rel = "src/rendezvous_server.rs"
 patch_once(
@@ -614,6 +698,10 @@ checks = (
     (common, "SANADESK_ACTIVE_EPOCH_LEDGER", "anti-rollback server ledger missing"),
     (common, "load_or_rotate_sanadesk_active_key", "active-key lifecycle missing"),
     (common, "create_private_key_file", "create-only private-key storage missing"),
+    (common, "fn set_windows_private_key_permissions", "Windows private-key ACL hardening is missing"),
+    (common, "S-1-5-18:F", "Windows SYSTEM ACL grant is missing"),
+    (common, "S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
+    (common, "set_windows_private_key_permissions(&path)?;", "Windows key/epoch file ACL application is missing"),
     (rv, "SanaDesk root-key mismatch", "server root-key startup check missing"),
     (rv, "active_key: Arc<RwLock<SanaDeskActiveKey>>", "shared active-key state missing"),
     (rv, "server_key_certificate: MessageField::from_option(Some(self.current_server_key_certificate().await))", "registration certificate is missing"),
