@@ -97,6 +97,8 @@ patch_once(
     sanadesk_active_server_key: String,
     #[serde(default)]
     sanadesk_active_server_key_epoch: u64,
+    #[serde(default)]
+    sanadesk_previous_server_key_epoch: u64,
     // Preserve a bounded history for handshakes already in flight during rotation.
     #[serde(default)]
     sanadesk_previous_server_keys: Vec<String>,""",
@@ -137,7 +139,9 @@ patch_once(
             // A response for an already-in-flight connection may arrive after a
             // newer certificate. Accept only the immediately previous key already
             // pinned in local history; never change the active generation backwards.
-            if config.sanadesk_previous_server_keys.iter().any(|known| known == key) {
+            if epoch == config.sanadesk_previous_server_key_epoch
+                && config.sanadesk_previous_server_keys.iter().any(|known| known == key)
+            {
                 return Ok(false);
             }
             return Err(format!(
@@ -166,6 +170,8 @@ patch_once(
             && config.sanadesk_active_server_key != key
             && !config.sanadesk_previous_server_keys.contains(&config.sanadesk_active_server_key)
         {
+            config.sanadesk_previous_server_key_epoch =
+                config.sanadesk_active_server_key_epoch;
             config.sanadesk_previous_server_keys
                 .push(config.sanadesk_active_server_key.clone());
             // The previous generation is retained only for the 35-day
@@ -468,7 +474,9 @@ checks = (
     (proto, "uint64 expires_at = 5;", "certificate expiration is missing"),
     (config, "sanadesk_active_server_key_epoch: u64", "persistent active-key generation is missing"),
     (config, "sanadesk_previous_server_keys: Vec<String>", "in-flight key-rotation history is missing"),
-    (config, "MAX_PREVIOUS_KEYS: usize = 8", "bounded previous-key retention is missing"),
+    (config, "sanadesk_previous_server_key_epoch: u64", "previous generation number is not persisted"),
+    (config, "MAX_PREVIOUS_KEYS: usize = 1", "bounded previous-key retention is missing"),
+    (config, "epoch == config.sanadesk_previous_server_key_epoch", "stale-certificate overlap is not restricted to the immediately previous generation"),
     (config, "SanaDesk server-key rollback rejected", "anti-rollback check is missing"),
     (config, "Do not clear key_confirmed or keys_confirmed", "root confirmation must survive active-key rotation"),
     (common, "sign::verify(&certificate.signature, &root_pk)", "root signature verification is missing"),
