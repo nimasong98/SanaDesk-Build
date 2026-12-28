@@ -38,6 +38,14 @@ patch_once(
     config_rel,
     '''    pub fn set_id(id: &str) {
         let mut config = CONFIG.write().unwrap();
+        if id == config.id {
+            return;
+        }
+        config.id = id.into();
+        config.store();
+    }''',
+    '''    pub fn set_id(id: &str) {
+        let mut config = CONFIG.write().unwrap();
         // Non-empty IDs reach this setter only after explicit server validation
         // (server assignment, a checked custom ID, or a successful deployment).
         let assigned = !id.is_empty();
@@ -46,17 +54,6 @@ patch_once(
         }
         config.id = id.into();
         config.id_assigned_by_server = assigned;
-        config.key_confirmed = false;
-        config.keys_confirmed = Default::default();
-        config.store();
-    }''',
-    '''    pub fn set_id(id: &str) {
-        let mut config = CONFIG.write().unwrap();
-        if id == config.id && !config.id_assigned_by_server {
-            return;
-        }
-        config.id = id.into();
-        config.id_assigned_by_server = false;
         config.key_confirmed = false;
         config.keys_confirmed = Default::default();
         config.store();
