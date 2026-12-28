@@ -14,7 +14,7 @@ host = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
 if not host or len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP: {host!r}")
 endpoint = f"{host}:9950"
-public_key = "O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4="
+public_key = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
 config_path = root / "libs/hbb_common/src/config.rs"
 if not config_path.is_file():
     raise SystemExit(f"Missing pinned server common configuration: {config_path}")
