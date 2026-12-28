@@ -10,7 +10,7 @@ from pathlib import Path
 if len(sys.argv) != 2:
     raise SystemExit("Usage: python apply_sanadesk_server_defaults.py <server-source-directory>")
 root = Path(sys.argv[1]).resolve()
-host = os.environ.get("SANADESK_SERVER_IP", "sanadesk.sanacosoft.ir").strip()
+host = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
 if not host or len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP: {host!r}")
 endpoint = f"{host}:9950"

@@ -113,7 +113,7 @@ Requirements
 
 Test defaults
 -------------
-Test server endpoint: sanadesk.sanacosoft.com
+Test server endpoint: 37.255.254.139
 ID / rendezvous: TCP+UDP 9950
 Relay:             TCP 9951
 WebSocket ID:      TCP 9952

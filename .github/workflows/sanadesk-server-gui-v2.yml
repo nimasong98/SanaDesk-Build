@@ -8,7 +8,7 @@ on:
       server_ip:
         description: 'SanaDesk test/final server IP or hostname'
         required: true
-        default: 'sanadesk.sanacosoft.ir'
+        default: '37.255.254.139'
   push:
     branches:
       - feature/sanadesk-upstream-server-gui-v2
@@ -33,7 +33,7 @@ concurrency:
 env:
   SERVER_COMMIT: 691a45e851f68fd7144d5936990a7f7eab9278b4
   HBB_COMMON_COMMIT: 69cea8dafee147848ae88702029f4bf7df7224c3
-  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || 'sanadesk.sanacosoft.ir' }}
+  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || '37.255.254.139' }}
 
 jobs:
   build:
