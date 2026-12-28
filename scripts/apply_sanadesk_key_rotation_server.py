@@ -370,8 +370,8 @@ pub fn load_or_rotate_sanadesk_active_key(
 )
 patch_once(
     common_rel,
-    "const MAX_KEY_SYMLINKS: usize = 40;",
-    """const MAX_KEY_SYMLINKS: usize = 40;
+    """const SANADESK_ACTIVE_KEY_PREFIX: &str = "id_ed25519.active.";""",
+    """const SANADESK_ACTIVE_KEY_PREFIX: &str = "id_ed25519.active.";
 
 #[cfg(windows)]
 fn set_windows_private_key_permissions(path: &Path) -> ResultType<()> {
