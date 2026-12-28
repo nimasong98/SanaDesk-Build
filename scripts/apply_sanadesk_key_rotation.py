@@ -183,10 +183,8 @@ pub fn verify_sanadesk_server_key_certificate(
         bail!("SanaDesk server-key certificate has expired");
     }
 
-    let root_bytes = base64::decode(root_key)
-        .map_err(|_| anyhow!("Invalid embedded SanaDesk root public key"))?;
-    let root_pk = sign::PublicKey::from_slice(&root_bytes)
-        .ok_or_else(|| anyhow!("Invalid embedded SanaDesk root public-key length"))?;
+    let root_pk = get_rs_pk(root_key)
+        .ok_or_else(|| anyhow!("Invalid embedded SanaDesk root public key"))?;
 
     let mut signed_payload = b"SanaDesk-ID-Key-Certificate-v1\0".to_vec();
     signed_payload.extend_from_slice(&certificate.epoch.to_le_bytes());
