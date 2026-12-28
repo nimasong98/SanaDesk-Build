@@ -60,9 +60,36 @@ begin
     Result := HasWebView2Version(HKCU, WebView2UserKey);
 end;
 
+function HasSanaDeskRootKeyPair: Boolean;
+var
+  PublicKey: string;
+begin
+  Result := FileExists(ExpandConstant('{app}\id_ed25519')) and
+    FileExists(ExpandConstant('{app}\id_ed25519.pub'));
+  if not Result then
+    Exit;
+  if not LoadStringFromFile(ExpandConstant('{app}\id_ed25519.pub'), PublicKey) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  Result := Trim(PublicKey) = 'szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    if not HasSanaDeskRootKeyPair then
+      MsgBox(
+        'SanaDesk Server was installed, but its existing root key pair was not found or does not match this client release.' + #13#10 + #13#10 +
+        'Copy the existing id_ed25519 and id_ed25519.pub files into the installation folder, then run service\install-services.cmd.' + #13#10 +
+        'The root key is never regenerated automatically.',
+        mbInformation, MB_OK);
+end;
+
 [Run]
 Filename: "{app}\prerequisites\MicrosoftEdgeWebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Flags: runhidden waituntilterminated; Check: not IsWebView2RuntimeInstalled
-Filename: "{sys}\cmd.exe"; Parameters: "/C ""{app}\service\install-services.cmd"""; StatusMsg: "Installing and starting SanaDesk ID and Relay Windows services..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\cmd.exe"; Parameters: "/C ""{app}\service\install-services.cmd"""; StatusMsg: "Installing and starting SanaDesk ID and Relay Windows services..."; Flags: runhidden waituntilterminated; Check: HasSanaDeskRootKeyPair
 Filename: "{app}\{#AppExeName}"; Description: "Launch SanaDesk Server"; Flags: postinstall nowait skipifsilent runascurrentuser; Check: IsWebView2RuntimeInstalled
 
 [UninstallRun]
