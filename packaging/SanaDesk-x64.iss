@@ -36,6 +36,22 @@ Name: "{autoprograms}\SanaDesk"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\SanaDesk"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
-; Install/register the Windows service before opening the client UI.
-Filename: "{app}\{#AppExeName}"; Parameters: "--install-service"; StatusMsg: "Registering SanaDesk Windows service..."; Flags: runhidden waituntilterminated
-Filename: "{app}\{#AppExeName}"; Description: "Launch SanaDesk"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Launch SanaDesk"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if not Exec(ExpandConstant('{app}\SanaDesk.exe'), '--install-service',
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      RaiseException('Unable to launch SanaDesk service registration.');
+
+    if not RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\SanaDesk') then
+      RaiseException(Format(
+        'SanaDesk service was not registered (installer process exit code: %d). Run setup as administrator and review the SanaDesk installation log.',
+        [ResultCode]));
+  end;
+end;
