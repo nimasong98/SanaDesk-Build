@@ -279,6 +279,53 @@ if nat_count != 1:
 common_path.write_text(common_text, encoding="utf-8", newline="")
 print("PATCHED: src/common.rs (service-specific NAT TCP endpoints and fallback)")
 
+
+# Keep SanaDesk's domain first even if the upstream latency cache previously
+# selected the fixed IP. A custom/licensed rendezvous host is left untouched.
+patch_once(
+    common_rel,
+    '''    let mut b: Vec<String> = b
+        .drain(..)
+        .map(|x| socket_client::check_port(x, config::RENDEZVOUS_PORT))
+        .collect();
+    let c = if b.contains(&a) {
+        b = b.drain(..).filter(|x| x != &a).collect();
+        true
+    } else {
+        a = b.pop().unwrap_or(a);
+        false
+    };
+    (a, b, c)''',
+    '''    let mut b: Vec<String> = b
+        .drain(..)
+        .map(|x| socket_client::check_port(x, config::RENDEZVOUS_PORT))
+        .collect();
+    let primary = "9950.sanacosoft.ir:9950";
+    let backup = "37.255.254.139:9950";
+    if socket_client::check_port(&a, config::RENDEZVOUS_PORT)
+        .eq_ignore_ascii_case(backup)
+        && b.iter().any(|candidate| candidate.eq_ignore_ascii_case(primary))
+    {
+        a = primary.to_owned();
+        b = b
+            .drain(..)
+            .filter(|candidate| !candidate.eq_ignore_ascii_case(primary))
+            .collect();
+        if !b.iter().any(|candidate| candidate.eq_ignore_ascii_case(backup)) {
+            b.push(backup.to_owned());
+        }
+        return (a, b, true);
+    }
+    let c = if b.contains(&a) {
+        b = b.drain(..).filter(|x| x != &a).collect();
+        true
+    } else {
+        a = b.pop().unwrap_or(a);
+        false
+    };
+    (a, b, c)''',
+)
+
 # A relay peer may advertise the SanaDesk relay hostname. Only that exact
 # service is given the fixed-IP backup; arbitrary peer-provided relay servers
 # retain upstream behavior and are never silently redirected.
@@ -425,6 +472,35 @@ patch_once(
         Self::create_relay(peer, uuid, relay_server, key, conn_type, ipv4).await''',
 )
 
+
+# Prefer the baked SanaDesk primary over a cached backup when beginning a
+# new relay request. Explicit custom rendezvous endpoints keep their precedence.
+patch_once(
+    client_rel,
+    '''        let mut rendezvous_candidates = vec![check_port(rendezvous_server, RENDEZVOUS_PORT)];
+        for configured in Config::get_rendezvous_servers() {
+            let endpoint = check_port(&configured, RENDEZVOUS_PORT);
+            if !rendezvous_candidates.contains(&endpoint) {
+                rendezvous_candidates.push(endpoint);
+            }
+        }''',
+    '''        let current_endpoint = check_port(rendezvous_server, RENDEZVOUS_PORT);
+        let configured_endpoints: Vec<String> = Config::get_rendezvous_servers()
+            .iter()
+            .map(|configured| check_port(configured, RENDEZVOUS_PORT))
+            .collect();
+        let has_sanadesk_primary = configured_endpoints
+            .iter()
+            .any(|endpoint| endpoint.eq_ignore_ascii_case("9950.sanacosoft.ir:9950"));
+        let mut rendezvous_candidates = if has_sanadesk_primary {
+            configured_endpoints
+        } else {
+            vec![current_endpoint.clone()]
+        };
+        if !rendezvous_candidates.contains(&current_endpoint) {
+            rendezvous_candidates.push(current_endpoint);
+        }''',
+)
 # If the initial rendezvous TCP connection fails over to the IP backup, restart
 # the parallel UDP NAT probe on that same selected endpoint. This avoids
 # advertising UDP punch data from a different/unreachable rendezvous hostname.
@@ -842,9 +918,12 @@ checks = (
     (mediator, "non_transport_failure", "cryptographic/authentication failures are not separated from transport failover"),
     (common, "9949.sanacosoft.ir:9949", "NAT TCP service-specific hostname missing"),
     (common, "endpoint_pairs", "NAT TCP probes do not walk primary/backup endpoint pairs"),
+    (common, "if socket_client::check_port(&a, config::RENDEZVOUS_PORT)", "latency cache can override the SanaDesk primary domain"),
+    (common, "return (a, b, true);", "primary-first endpoint priority is not enforced"),
     (common, "NAT TCP probe to {} failed", "NAT TCP fallback error path missing"),
     (client, "Relay endpoint {} failed", "relay connection does not have fallback"),
     (client, "rendezvous_candidates", "relay request does not retry rendezvous endpoints"),
+    (client, "has_sanadesk_primary", "cached relay endpoint can bypass the SanaDesk primary domain"),
     (client, "Refusing to downgrade the rendezvous transport", "rendezvous TLS/key verification can silently downgrade to IP transport"),
     (client, "Refusing to downgrade relay WebSocket TLS", "relay TLS/key verification can silently downgrade to IP transport"),
     (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
