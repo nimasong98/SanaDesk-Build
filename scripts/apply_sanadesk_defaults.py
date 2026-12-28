@@ -15,6 +15,7 @@ server_host = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
 if not server_host or len(server_host) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", server_host):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP: {server_host!r}")
 server_endpoint = f"{server_host}:9950"
+primary_endpoint = "9950.sanacosoft.ir:9950"
 public_key = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
 
 def patch(rel: str, old: str, new: str) -> None:
@@ -31,7 +32,7 @@ def patch(rel: str, old: str, new: str) -> None:
 patch(
     "libs/hbb_common/src/config.rs",
     'pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];',
-    f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{server_endpoint}"];',
+    f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{primary_endpoint}", "{server_endpoint}"];',
 )
 patch(
     "libs/hbb_common/src/config.rs",
@@ -104,6 +105,7 @@ patch(
 
 config = (root / "libs/hbb_common/src/config.rs").read_text(encoding="utf-8")
 required = [
+    f'"{primary_endpoint}"',
     f'"{server_endpoint}"',
     f'"{public_key}"',
     "RENDEZVOUS_PORT: i32 = 9950",
@@ -115,7 +117,7 @@ required = [
 missing = [item for item in required if item not in config]
 if missing:
     raise SystemExit("ERROR: SanaDesk post-patch validation failed: " + "; ".join(missing))
-print(f"SUCCESS: SanaDesk defaults verified; test server={server_endpoint}, relay port=9951.")
+print(f"SUCCESS: SanaDesk endpoints verified; primary ID={primary_endpoint}, backup ID={server_endpoint}, relay port=9951.")
 common = (root / "src/common.rs").read_text(encoding="utf-8")
 start = common.find("pub async fn get_key")
 end = common.find("pub fn pk_to_fingerprint", start)
