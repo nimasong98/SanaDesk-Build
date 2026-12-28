@@ -18,6 +18,7 @@ on:
       - 'scripts/apply_sanadesk_branding.py'
       - 'branding-assets/**'
       - 'packaging/SanaDesk-x64.iss'
+      - '.github/workflows/sanadesk-build.yml'
 
 permissions:
   contents: read
