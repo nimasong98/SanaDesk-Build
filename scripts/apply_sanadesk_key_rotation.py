@@ -271,6 +271,77 @@ pub fn select_sanadesk_peer_signature(
 pub fn pk_to_fingerprint(pk: Vec<u8>) -> String {""",
 )
 
+patch_once(
+    common_rel,
+    """mod tests {
+    use super::*;""",
+    """mod tests {
+    use super::*;
+
+    #[test]
+    fn sanadesk_key_certificate_is_root_authenticated_and_time_limited() {
+        let now = 1_800_000_000u64;
+        let (root_pk, root_sk) = sign::gen_keypair();
+        let (active_pk, _) = sign::gen_keypair();
+        let epoch = 9u64;
+        let issued_at = now - 60;
+        let expires_at = now + 86_400;
+        let public_key = active_pk.0.to_vec();
+        let mut payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
+        payload.extend_from_slice(&epoch.to_le_bytes());
+        payload.extend_from_slice(&issued_at.to_le_bytes());
+        payload.extend_from_slice(&expires_at.to_le_bytes());
+        payload.extend_from_slice(&public_key);
+        let certificate = ServerKeyCertificate {
+            epoch,
+            issued_at,
+            expires_at,
+            public_key: public_key.clone().into(),
+            signature: sign::sign(&payload, &root_sk).into(),
+            ..Default::default()
+        };
+
+        let (verified_key, verified_epoch) =
+            verify_sanadesk_server_key_certificate(
+                &certificate,
+                &base64::encode(&root_pk.0),
+                now,
+            )
+            .unwrap();
+        assert_eq!(verified_key, base64::encode(&public_key));
+        assert_eq!(verified_epoch, epoch);
+
+        let mut tampered = certificate.clone();
+        tampered.signature = vec![0u8; 64].into();
+        assert!(verify_sanadesk_server_key_certificate(
+            &tampered,
+            &base64::encode(&root_pk.0),
+            now,
+        ).is_err());
+
+        let mut expired = certificate.clone();
+        expired.expires_at = now - 1;
+        assert!(verify_sanadesk_server_key_certificate(
+            &expired,
+            &base64::encode(&root_pk.0),
+            now,
+        ).is_err());
+
+        let (other_root_pk, _) = sign::gen_keypair();
+        assert!(verify_sanadesk_server_key_certificate(
+            &certificate,
+            &base64::encode(&other_root_pk.0),
+            now,
+        ).is_err());
+    }
+
+    #[test]
+    fn legacy_server_signature_remains_available_without_certificate() {
+        let legacy = b"legacy-root-signed-idpk";
+        let selected = select_sanadesk_peer_signature(None, b"", legacy).unwrap();
+        assert_eq!(selected, legacy);
+    }""",
+)
 mediator_rel = "src/rendezvous_mediator.rs"
 patch_once(
     mediator_rel,
@@ -380,6 +451,8 @@ checks = (
     (common, "SanaDesk-ID-Key-Certificate-v1\\0", "certificate domain separation is missing"),
     (common, "certificate.expires_at <= now", "certificate expiration validation is missing"),
     (common, "select_sanadesk_peer_signature", "peer signature selection is missing"),
+    (common, "sanadesk_key_certificate_is_root_authenticated_and_time_limited", "certificate validation unit test is missing"),
+    (common, "legacy_server_signature_remains_available_without_certificate", "legacy compatibility unit test is missing"),
     (mediator, "accept_sanadesk_server_key_certificate(certificate)?", "RegisterPkResponse does not update the active key"),
     (client, "ph.server_key_certificate.as_ref()", "PunchHoleResponse certificate is not processed"),
     (client, "rr.server_key_certificate.as_ref()", "RelayResponse certificate is not processed"),
