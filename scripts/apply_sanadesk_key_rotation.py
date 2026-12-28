@@ -315,7 +315,7 @@ patch_once(
         let issued_at = now - 60;
         let expires_at = now + 86_400;
         let public_key = active_pk.0.to_vec();
-        let mut payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
+        let mut payload = b"SanaDesk-ID-Key-Certificate-v1\0".to_vec();
         payload.extend_from_slice(&epoch.to_le_bytes());
         payload.extend_from_slice(&issued_at.to_le_bytes());
         payload.extend_from_slice(&expires_at.to_le_bytes());
@@ -480,7 +480,7 @@ checks = (
     (config, "SanaDesk server-key rollback rejected", "anti-rollback check is missing"),
     (config, "Do not clear key_confirmed or keys_confirmed", "root confirmation must survive active-key rotation"),
     (common, "sign::verify(&certificate.signature, &root_pk)", "root signature verification is missing"),
-    (common, "SanaDesk-ID-Key-Certificate-v1\\0", "certificate domain separation is missing"),
+    (common, "SanaDesk-ID-Key-Certificate-v1\0", "certificate domain separation is missing"),
     (common, "certificate.expires_at <= now", "certificate expiration validation is missing"),
     (common, "select_sanadesk_peer_signature", "peer signature selection is missing"),
     (common, "decode_id_pk(operational_signature, &active_key)", "active peer assertion is not cryptographically verified"),
