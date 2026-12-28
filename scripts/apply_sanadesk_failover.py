@@ -659,6 +659,107 @@ patch_once(
         start.elapsed(),''',
 )
 
+
+# A certificate/identity error is not an endpoint outage. In particular, never
+# fall back from a failed WSS certificate check to the plain-WS IP listener.
+patch_once(
+    client_rel,
+    '''        if socket.is_err() && !servers.is_empty() {
+            log::info!("try the other servers: {:?}", servers);
+            for server in servers {
+                let server = check_port(server, RENDEZVOUS_PORT);
+                socket = connect_tcp(&*server, CONNECT_TIMEOUT).await;
+                if socket.is_ok() {
+                    rendezvous_server = server;
+                    break;
+                }
+            }
+            crate::refresh_rendezvous_server();
+        } else if !contained {
+            crate::refresh_rendezvous_server();
+        }''',
+    '''        let primary_error_is_security = socket
+            .as_ref()
+            .err()
+            .map(|err| {
+                let message = format!("{:#}", err).to_ascii_lowercase();
+                [
+                    "certificate", "signature verification", "public key mismatch",
+                    "key mismatch", "hostname mismatch", "unknown issuer",
+                    "license mismatch", "licence mismatch",
+                ]
+                .iter()
+                .any(|marker| message.contains(marker))
+            })
+            .unwrap_or(false);
+        if socket.is_err() && !servers.is_empty() && !primary_error_is_security {
+            log::info!("Primary rendezvous transport failed; trying configured backups: {:?}", servers);
+            for server in servers {
+                let server = check_port(server, RENDEZVOUS_PORT);
+                socket = connect_tcp(&*server, CONNECT_TIMEOUT).await;
+                if socket.is_ok() {
+                    rendezvous_server = server;
+                    break;
+                }
+            }
+            crate::refresh_rendezvous_server();
+        } else if primary_error_is_security {
+            log::error!("Refusing to downgrade the rendezvous transport after a certificate/key verification failure");
+        } else if !contained {
+            crate::refresh_rendezvous_server();
+        }''',
+)
+patch_once(
+    client_rel,
+    '''                Err(err) => {
+                    last_transport_error = Some(format!("{}: {}", endpoint, err));
+                    continue;
+                }
+            };''',
+    '''                Err(err) => {
+                    let message = format!("{:#}", err).to_ascii_lowercase();
+                    if [
+                        "certificate", "signature verification", "public key mismatch",
+                        "key mismatch", "hostname mismatch", "unknown issuer",
+                    ]
+                    .iter()
+                    .any(|marker| message.contains(marker))
+                    {
+                        bail!("Refusing rendezvous IP fallback after a TLS/key verification failure: {}", err);
+                    }
+                    last_transport_error = Some(format!("{}: {}", endpoint, err));
+                    continue;
+                }
+            };''',
+)
+patch_once(
+    client_rel,
+    '''                Err(err) => {
+                    log::warn!("Relay endpoint {} failed: {}", endpoint, err);
+                    last_error = Some(err);
+                    continue;
+                }
+            };''',
+    '''                Err(err) => {
+                    let message = format!("{:#}", err).to_ascii_lowercase();
+                    if [
+                        "certificate", "signature verification", "public key mismatch",
+                        "key mismatch", "hostname mismatch", "unknown issuer",
+                    ]
+                    .iter()
+                    .any(|marker| message.contains(marker))
+                    {
+                        return Err(anyhow!(
+                            "Refusing to downgrade relay WebSocket TLS after certificate/key verification failure: {}",
+                            err
+                        ));
+                    }
+                    log::warn!("Relay endpoint {} failed: {}", endpoint, err);
+                    last_error = Some(err);
+                    continue;
+                }
+            };''',
+)
 # WebSocket services are on distinct SanaDesk subdomains. Map the TCP service
 # hostname to its matching TLS WebSocket hostname, retaining IP:port fallback.
 ws_rel = "libs/hbb_common/src/websocket.rs"
@@ -744,6 +845,8 @@ checks = (
     (common, "NAT TCP probe to {} failed", "NAT TCP fallback error path missing"),
     (client, "Relay endpoint {} failed", "relay connection does not have fallback"),
     (client, "rendezvous_candidates", "relay request does not retry rendezvous endpoints"),
+    (client, "Refusing to downgrade the rendezvous transport", "rendezvous TLS/key verification can silently downgrade to IP transport"),
+    (client, "Refusing to downgrade relay WebSocket TLS", "relay TLS/key verification can silently downgrade to IP transport"),
     (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
     (client, "probing IP backup", "UDP NAT probe does not independently test the IP backup"),
     (client, "recv_from(&mut buf[..])", "UDP NAT responses are not associated with their actual remote endpoint"),
