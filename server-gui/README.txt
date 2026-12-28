@@ -8,10 +8,28 @@ original SanaDesk Tauri desktop application and then registers and starts
 SanaDesk-Relay followed by SanaDesk-ID as Automatic Windows services.
 The Services page can repair, start, stop, restart or remove those services.
 
-The installer does not ship a private key. On first service startup, the
-server creates its own key pair in the permanent server directory. Uninstall
-stops/removes the Windows services and leaves generated keys and .env settings
-in place to preserve the server identity and configuration.
+The installer never ships a private key and never creates a replacement
+root identity. Before installing the SanaDesk-ID service, the permanent server
+directory must already contain the existing id_ed25519 and id_ed25519.pub pair.
+The public key must match the key pinned into the SanaDesk clients. If either
+file is missing, or the pair does not match, service installation is stopped.
+Restore the original key pair from a secure backup; do not generate a new root
+key for an existing client population.
+
+On first startup with a valid root pair, the server creates a separate
+operational signing key (id_ed25519.active.1) and a signed key-generation
+ledger (id_ed25519.active.epoch). These files persist across restarts and
+upgrades. The operational key rotates automatically every 365 days; the
+certificate is signed by the unchanged root key and is distributed inside
+ordinary ID-server responses. No external URL, HTTP API, or key-distribution
+service is used.
+
+Uninstall stops/removes the Windows services and leaves all root/operational
+keys, the epoch ledger, the peer database and .env settings in place. Back up
+the root private key, its public key, all id_ed25519.active.* files, the
+id_ed25519.active.epoch ledger and db_v2.sqlite3 together. A lost root private
+key cannot be recovered by operational-key rotation; restore it from backup
+or rebuild clients with a new pinned root.
 
 This package builds the original desktop application from the upstream
 RustDesk Server Tauri source, at the exact pinned revision used by SanaDesk.
@@ -80,12 +98,20 @@ prerequisites\MicrosoftEdgeWebView2Setup.exe
 LICENSE                   Upstream server license
 SHA256.txt                SHA256 checksums for package files
 
-The package does not contain id_ed25519, id_ed25519.pub or .env. Existing
-server keys and environment configuration are preserved on extraction.
+The package does not contain id_ed25519, id_ed25519.pub, any
+id_ed25519.active.* private keys, the id_ed25519.active.epoch ledger or .env.
+Existing server keys, database and environment configuration are preserved
+on extraction. Private-key files are restricted to Windows SYSTEM and
+Administrators by the ID server when they are created or loaded.
 
 Manual ZIP installation / upgrade in an existing SanaDesk server folder
 --------------------------------------------------------
-1. Keep a backup of id_ed25519, id_ed25519.pub and .env.
+1. Stop the old SanaDesk-ID service and back up id_ed25519,
+   id_ed25519.pub, every id_ed25519.active.* file, id_ed25519.active.epoch,
+   db_v2.sqlite3 and .env as one consistent server snapshot.
+   Confirm that id_ed25519.pub equals the public key pinned in the clients.
+   If it does not, do not install this server update until the client root-key
+   mismatch is resolved.
    If WebView2 is not installed, run
    prerequisites\MicrosoftEdgeWebView2Setup.exe /silent /install first.
 2. Extract this ZIP into the existing permanent server directory (for example
