@@ -457,7 +457,7 @@ jobs:
             'Architecture: x64 / x86_64-pc-windows-msvc'
             "Server ID: ${env:SANADESK_SERVER_IP}:9950"
             'Relay port: 9951'
-            'Public key: O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4='
+            'Public key: szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU='
           ) | Set-Content -LiteralPath "$env:GITHUB_WORKSPACE\artifacts\BUILD_INFO.txt" -Encoding utf8
           Get-FileHash $setupPath -Algorithm SHA256 | Format-List | Out-File "$env:GITHUB_WORKSPACE\artifacts\SHA256.txt"
           Get-FileHash $portableExePath -Algorithm SHA256 | Format-List | Out-File "$env:GITHUB_WORKSPACE\artifacts\SHA256.txt" -Append

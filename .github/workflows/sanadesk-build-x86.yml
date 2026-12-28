@@ -3,11 +3,13 @@ name: SanaDesk Windows x86 (Windows 7 legacy)
 on:
   push:
     branches:
-      - branding/sanadesk-full-branding
+      - branding/sanadesk-x86-ui-fixes
     paths:
       - 'scripts/apply_sanadesk_defaults.py'
       - 'scripts/apply_sanadesk_branding.py'
       - 'branding-assets/**'
+      - 'scripts/apply_sanadesk_x86_ui_fixes.py'
+      - 'scripts/apply_sanadesk_server_assigned_ids.py'
       - 'packaging/SanaDesk-x86.iss'
       - '.github/workflows/sanadesk-build-x86.yml'
   workflow_dispatch:
@@ -15,7 +17,7 @@ on:
       server_ip:
         description: 'SanaDesk test/final server IP or hostname'
         required: true
-        default: 'sanadesk.sanacosoft.com'
+        default: '37.255.254.139'
 
 permissions:
   contents: read
@@ -30,7 +32,7 @@ env:
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
   X86_TARGET: i686-pc-windows-msvc
   SCITER_X86_COMMIT: 674e07d3066ca9a92ced3816203ab6b652629d1e
-  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || 'sanadesk.sanacosoft.com' }}
+  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || '37.255.254.139' }}
 
 jobs:
   build-windows-x86:
@@ -129,6 +131,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server-default patch failed' }
           python ..\scripts\apply_sanadesk_branding.py .
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk icon and UI branding patch failed' }
+          python -m py_compile ..\scripts\apply_sanadesk_server_assigned_ids.py
+          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID patch script has a Python syntax error' }
+          python ..\scripts\apply_sanadesk_server_assigned_ids.py .
+          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID client patch failed' }
+          python ..\scripts\apply_sanadesk_x86_ui_fixes.py .
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk x86 Sciter theme patch failed' }
 
           python res\inline-sciter.py
           if ($LASTEXITCODE -ne 0) { throw 'Failed to generate the inline Sciter UI source' }
@@ -149,7 +157,7 @@ jobs:
           $config = Get-Content -LiteralPath 'libs\hbb_common\src\config.rs' -Raw
           foreach ($required in @(
             ('"' + $env:SANADESK_SERVER_IP + ':9950"'),
-            '"O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4="',
+            '"szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="',
             'RENDEZVOUS_PORT: i32 = 9950',
             'RELAY_PORT: i32 = 9951',
             'WS_RENDEZVOUS_PORT: i32 = 9952',
@@ -275,7 +283,7 @@ jobs:
             'UI: Sciter legacy interface (not Flutter)'
             "Server ID: $($env:SANADESK_SERVER_IP):9950"
             "Relay: $($env:SANADESK_SERVER_IP):9951"
-            'Public key: O6BC7iQktLTrYsCQlYx4l5AcDtYfl3gHrzFByjRDzC4='
+            'Public key: szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU='
             'Compatibility target: Windows 7 SP1 x86 and later; runtime validation on an actual Windows 7 x86 machine is still required.'
             'Installer: SanaDesk-Setup-x86.exe (install/uninstall wizard).'
             'Portable executable: SanaDesk-1.5.5-x86-Portable.exe (self-extracting; no installation).'
