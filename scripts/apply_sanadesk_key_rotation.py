@@ -114,10 +114,27 @@ patch_once(
 common_rel = "src/common.rs"
 patch_once(
     common_rel,
-    """pub async fn get_key(_sync: bool) -> String {
-    config::RS_PUB_KEY.to_owned()
-}
-""",
+    """pub async fn get_key(sync: bool) -> String {
+    #[cfg(windows)]
+    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
+        if !lic.key.is_empty() {
+            return lic.key;
+        }
+    }
+    #[cfg(target_os = "ios")]
+    let mut key = Config::get_option("key");
+    #[cfg(not(target_os = "ios"))]
+    let mut key = if sync {
+        Config::get_option("key")
+    } else {
+        let mut options = crate::ipc::get_options_async().await;
+        options.remove("key").unwrap_or_default()
+    };
+    if key.is_empty() {
+        key = config::RS_PUB_KEY.to_owned();
+    }
+    key
+}""",
     """pub async fn get_key(_sync: bool) -> String {
     Config::get_sanadesk_server_key(config::RS_PUB_KEY)
 }
@@ -130,41 +147,22 @@ pub fn accept_sanadesk_server_key_certificate(
     if certificate.epoch == 0 || certificate.public_key.len() != sign::PUBLICKEYBYTES {
         bail!("Invalid SanaDesk server-key certificate fields");
     }
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    if certificate.issued_at > now.saturating_add(600) {
-        bail!("SanaDesk server-key certificate is dated too far in the future");
-    }
-
     let root_bytes = base64::decode(config::RS_PUB_KEY)
         .map_err(|_| anyhow!("Invalid embedded SanaDesk root public key"))?;
     let root_pk = sign::PublicKey::from_slice(&root_bytes)
         .ok_or_else(|| anyhow!("Invalid embedded SanaDesk root public-key length"))?;
-
     let mut signed_payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
     signed_payload.extend_from_slice(&certificate.epoch.to_le_bytes());
     signed_payload.extend_from_slice(&certificate.issued_at.to_le_bytes());
     signed_payload.extend_from_slice(&certificate.public_key);
-
     let verified_payload = sign::verify(&certificate.signature, &root_pk)
         .map_err(|_| anyhow!("SanaDesk server-key certificate signature verification failed"))?;
     if verified_payload != signed_payload {
         bail!("SanaDesk server-key certificate payload mismatch");
     }
-
     let operational_key = base64::encode(&certificate.public_key);
-    let changed = Config::set_sanadesk_server_key(&operational_key, certificate.epoch)
-        .map_err(|message| anyhow!(message))?;
-    if changed {
-        log::info!(
-            "Accepted SanaDesk ID-server key generation {} from the configured rendezvous server",
-            certificate.epoch
-        );
-    }
-    Ok(changed)
+    Config::set_sanadesk_server_key(&operational_key, certificate.epoch)
+        .map_err(|message| anyhow!(message))
 }
 """,
 )
