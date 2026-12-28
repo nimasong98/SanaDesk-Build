@@ -200,6 +200,13 @@ jobs:
             pause
             exit /b 7
           )
+          findstr /x /c:"szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=" "id_ed25519.pub" >nul
+          if errorlevel 1 (
+            echo ERROR: id_ed25519.pub does not match the SanaDesk root public key pinned in the clients.
+            echo Refusing to install services with a different server identity.
+            pause
+            exit /b 11
+          )
           if not exist "logs" mkdir "logs"
 
           echo Removing any previous SanaDesk service registrations...
