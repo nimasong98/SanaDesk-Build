@@ -567,7 +567,7 @@ mod sanadesk_key_rotation_tests {
         let (active_public, active_secret) = sign::gen_keypair();
         let idpk = IdPk {
             id: "1234567890".to_owned(),
-            pk: active_public.0.to_vec(),
+            pk: active_public.0.to_vec().into(),
             ..Default::default()
         };
         let payload = idpk.write_to_bytes().unwrap();
