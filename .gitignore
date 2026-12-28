@@ -1,2 +1,10 @@
 source/
 artifacts/
+
+# Runtime server identity and local database - never commit these files.
+id_ed25519
+id_ed25519.pub
+id_ed25519.active.*
+id_ed25519.active.epoch
+db_v2.sqlite3
+.env
