@@ -419,6 +419,15 @@ patch_once(
 )
 patch_once(
     common_rel,
+    """        file.write_all(contents)
+            .context("Failed to write private key")""",
+    """        file.write_all(contents)
+            .context("Failed to write private key")?;
+        file.sync_all()
+            .context("Failed to flush private key to stable storage")""",
+)
+patch_once(
+    common_rel,
     """        Ok(mut file) => {
             #[cfg(unix)]
             set_private_key_permissions(&file, false)?;""",
@@ -702,6 +711,7 @@ checks = (
     (common, "SANADESK_ACTIVE_EPOCH_LEDGER", "anti-rollback server ledger missing"),
     (common, "load_or_rotate_sanadesk_active_key", "active-key lifecycle missing"),
     (common, "create_private_key_file", "create-only private-key storage missing"),
+    (common, "Failed to flush private key to stable storage", "private-key durability flush is missing"),
     (common, "fn set_windows_private_key_permissions", "Windows private-key ACL hardening is missing"),
     (common, "S-1-5-18:F", "Windows SYSTEM ACL grant is missing"),
     (common, "S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
