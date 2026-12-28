@@ -386,7 +386,7 @@ patch_once(
                                 ph.server_key_certificate.as_ref(),
                                 &ph.sanadesk_pk,
                                 &ph.pk,
-                                &peer,
+                                peer,
                             )?;""",
 )
 patch_once(
@@ -396,7 +396,7 @@ patch_once(
                             rr.server_key_certificate.as_ref(),
                             &rr.sanadesk_pk,
                             rr.pk(),
-                            &peer,
+                            peer,
                         )?;""",
 )
 patch_once(
