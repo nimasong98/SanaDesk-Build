@@ -74,6 +74,33 @@ patch_once(
 )
 patch_once(
     config_rel,
+    '''        if !id_valid {
+            log::warn!("ID is invalid, generating new one");
+            for _ in 0..3 {
+                if let Some(id) = Config::gen_id() {
+                    config.id = id;
+                    store = true;
+                    break;
+                } else {
+                    log::error!("Failed to generate new id");
+                }
+            }
+        }''',
+    '''        if !id_valid {
+            // SanaDesk IDs are allocated by the rendezvous server. Keep an empty
+            // local ID until the server authenticates this device identity and
+            // returns its persistent assignment.
+            log::info!("No locally generated ID; waiting for SanaDesk server assignment");
+            config.id.clear();
+            config.enc_id.clear();
+            config.id_assigned_by_server = false;
+            config.key_confirmed = false;
+            config.keys_confirmed = Default::default();
+            store = true;
+        }''',
+)
+patch_once(
+    config_rel,
     '''    pub fn get_id() -> String {
         let mut id = CONFIG.read().unwrap().id.clone();
         if id.is_empty() {
@@ -230,8 +257,10 @@ checks = (
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
     raise SystemExit("ERROR: server-assigned ID contract validation failed: " + "; ".join(missing))
-if "Config::gen_id()" in config or "fn get_auto_id()" in config:
+if "Config::gen_id()" in config or "fn get_auto_id()" in config or "fn gen_id()" in config:
     raise SystemExit("ERROR: client-side ID generation is still reachable in common config")
+if "waiting for SanaDesk server assignment" not in config:
+    raise SystemExit("ERROR: first-run ID generation was not replaced with server assignment")
 
 print("SUCCESS: SanaDesk client server-assigned ID patch validated.")
 print(" - Existing registered IDs can be recovered by the server from machine UUID + public key.")
