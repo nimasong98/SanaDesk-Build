@@ -60,11 +60,12 @@ message PunchHoleResponse {""",
 )
 patch_once(
     proto_rel,
-    """  string webrtc_sdp_answer = 12;
+    """  bytes socket_addr_v6 = 11;
 }
 
 message ConfigUpdate {""",
-    """  string webrtc_sdp_answer = 12;
+    """  bytes socket_addr_v6 = 11;
+  string webrtc_sdp_answer = 12;
   // New-client peer identity signature. The legacy pk field remains root-signed.
   bytes sanadesk_pk = 13;
   ServerKeyCertificate server_key_certificate = 14;
@@ -74,11 +75,12 @@ message ConfigUpdate {""",
 )
 patch_once(
     proto_rel,
-    """  string webrtc_sdp_answer = 12;
+    """  int32 upnp_port = 11;
 }
 
 message SoftwareUpdate {""",
-    """  string webrtc_sdp_answer = 12;
+    """  int32 upnp_port = 11;
+  string webrtc_sdp_answer = 12;
   // New-client peer identity signature. The existing pk oneof remains unchanged.
   bytes sanadesk_pk = 13;
   ServerKeyCertificate server_key_certificate = 14;
@@ -603,6 +605,8 @@ common = (root / common_rel).read_text(encoding="utf-8")
 checks = (
     (proto, "ServerKeyCertificate server_key_certificate = 4;", "RegisterPkResponse certificate field missing"),
     (proto, "bytes sanadesk_pk = 13;", "operational identity signature field missing"),
+    (proto, "string webrtc_sdp_answer = 12;", "client-compatible WebRTC field 12 is not reserved/declared"),
+    (proto, "int32 upnp_port = 11;\n  string webrtc_sdp_answer = 12;\n  // New-client peer identity signature. The existing pk oneof remains unchanged.", "RelayResponse extension does not preserve the client field numbering"),
     (proto, "ServerKeyCertificate server_key_certificate = 14;", "peer response certificate field missing"),
     (proto, "uint64 expires_at = 5;", "certificate expiration field missing"),
     (common, "pub const SANADESK_ROOT_PUBLIC_KEY", "pinned root-key check missing"),
