@@ -275,15 +275,31 @@ fn create_sanadesk_active_key(
 ) -> ResultType<SanaDeskActiveKey> {{
     let (public_key, secret_key) = sign::gen_keypair();
     let path = sanadesk_active_key_path(dir, epoch);
+    let temporary_path = dir.join(format!(
+        ".sanadesk-active-{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
     let contents = format!(
         "SANADESK-ACTIVE-KEY-V1\\n{{epoch}}\\n{{issued_at}}\\n{{}}\\n",
         base64::encode(&secret_key)
     );
     create_private_key_file(
-        &path.to_string_lossy(),
+        &temporary_path.to_string_lossy(),
         contents.as_bytes(),
     )
-    .with_context(|| format!("Failed to create SanaDesk active key {{}}", path.display()))?;
+    .with_context(|| format!("Failed to write temporary SanaDesk active key {{}}", temporary_path.display()))?;
+
+    // A same-volume hard link publishes the already-flushed file atomically and
+    // fails if this epoch already exists; it never replaces an existing key.
+    if let Err(err) = fs::hard_link(&temporary_path, &path) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(err).with_context(|| format!(
+            "Failed to publish SanaDesk active key generation {} without overwrite",
+            epoch
+        ));
+    }
+    fs::remove_file(&temporary_path)
+        .context("Failed to remove temporary SanaDesk active-key link")?;
     let public_b64 = base64::encode(&public_key.0);
     let public_path = PathBuf::from(format!("{}.pub", path.display()));
     write_public_key(
@@ -781,6 +797,7 @@ checks = (
     (common, "operational_key_persists_and_rotates_after_365_days", "operational-key lifecycle unit test is missing"),
     (common, "missing_latest_active_key_never_resets_the_epoch", "active-key rollback recovery unit test is missing"),
     (common, "create_private_key_file", "create-only private-key storage missing"),
+    (common, "fs::hard_link(&temporary_path, &path)", "atomic no-overwrite publication of the active private key is missing"),
     (common, "Failed to flush private key to stable storage", "private-key durability flush is missing"),
     (common, "fn set_windows_private_key_permissions", "Windows private-key ACL hardening is missing"),
     (common, "S-1-5-18:F", "Windows SYSTEM ACL grant is missing"),
