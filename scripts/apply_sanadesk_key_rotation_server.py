@@ -466,6 +466,69 @@ patch_once(
     let contents = fs::read_to_string(&path)""",
 )
 
+patch_once(
+    common_rel,
+    """#[cfg(test)]
+mod tests {""",
+    """#[cfg(test)]
+mod sanadesk_key_rotation_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn operational_key_persists_and_rotates_after_365_days() {
+        let directory = tempdir().unwrap();
+        let (_, root_secret) = sign::gen_keypair();
+        let now = 1_700_000_000u64;
+
+        let first = load_or_rotate_sanadesk_active_key(
+            &root_secret, directory.path(), now
+        ).unwrap();
+        assert_eq!(first.epoch, 1);
+
+        let before_rotation = load_or_rotate_sanadesk_active_key(
+            &root_secret,
+            directory.path(),
+            now + SANADESK_ACTIVE_ROTATION_SECS - 1,
+        ).unwrap();
+        assert_eq!(before_rotation.epoch, 1);
+        assert_eq!(before_rotation.public_key, first.public_key);
+
+        let rotated = load_or_rotate_sanadesk_active_key(
+            &root_secret,
+            directory.path(),
+            now + SANADESK_ACTIVE_ROTATION_SECS + 1,
+        ).unwrap();
+        assert_eq!(rotated.epoch, 2);
+        assert_ne!(rotated.public_key, first.public_key);
+
+        let restarted = load_or_rotate_sanadesk_active_key(
+            &root_secret,
+            directory.path(),
+            now + SANADESK_ACTIVE_ROTATION_SECS + 2,
+        ).unwrap();
+        assert_eq!(restarted.epoch, rotated.epoch);
+        assert_eq!(restarted.public_key, rotated.public_key);
+        assert_eq!(restarted.certificate.signature, rotated.certificate.signature);
+    }
+
+    #[test]
+    fn missing_latest_active_key_never_resets_the_epoch() {
+        let directory = tempdir().unwrap();
+        let (_, root_secret) = sign::gen_keypair();
+        let active = load_or_rotate_sanadesk_active_key(
+            &root_secret, directory.path(), 1_700_000_000
+        ).unwrap();
+        fs::remove_file(sanadesk_active_key_path(directory.path(), active.epoch)).unwrap();
+        assert!(load_or_rotate_sanadesk_active_key(
+            &root_secret, directory.path(), 1_700_000_100
+        ).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {""",
+)
 rv_rel = "src/rendezvous_server.rs"
 patch_once(
     rv_rel,
@@ -710,6 +773,8 @@ checks = (
     (common, "SANADESK_ACTIVE_ROTATION_SECS", "automatic rotation interval missing"),
     (common, "SANADESK_ACTIVE_EPOCH_LEDGER", "anti-rollback server ledger missing"),
     (common, "load_or_rotate_sanadesk_active_key", "active-key lifecycle missing"),
+    (common, "operational_key_persists_and_rotates_after_365_days", "operational-key lifecycle unit test is missing"),
+    (common, "missing_latest_active_key_never_resets_the_epoch", "active-key rollback recovery unit test is missing"),
     (common, "create_private_key_file", "create-only private-key storage missing"),
     (common, "Failed to flush private key to stable storage", "private-key durability flush is missing"),
     (common, "fn set_windows_private_key_permissions", "Windows private-key ACL hardening is missing"),
