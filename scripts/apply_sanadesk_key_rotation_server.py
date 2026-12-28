@@ -129,21 +129,31 @@ fn read_sanadesk_epoch_ledger(dir: &Path) -> ResultType<Option<u64>> {{
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err).context("Failed to read SanaDesk active-key epoch ledger"),
     }};
+    // An interrupted append may leave only its final line incomplete. Keep
+    // every newline-terminated generation and truncate only that uncommitted tail.
+    let complete_len = if contents.ends_with('\n') {
+        contents.len()
+    } else {
+        contents.rfind('\n').map(|index| index + 1).unwrap_or(0)
+    };
+    if complete_len < contents.len() {
+        let file = fs::OpenOptions::new().write(true).open(&path)?;
+        file.set_len(complete_len as u64)?;
+        file.sync_all()?;
+    }
+    let committed = &contents[..complete_len];
     let mut maximum = 0u64;
-    let mut found = false;
-    for line in contents.lines() {{
+    for line in committed.lines() {
         let value = line
             .trim()
             .parse::<u64>()
             .context("Malformed SanaDesk active-key epoch ledger")?;
         hbb_common::anyhow::ensure!(value > 0, "Invalid zero generation in SanaDesk active-key epoch ledger");
         maximum = maximum.max(value);
-        found = true;
-    }}
-    hbb_common::anyhow::ensure!(
-        found,
-        "SanaDesk active-key epoch ledger exists but contains no generations"
-    );
+    }
+    // Some ledger file exists even if the very first append was torn. Returning
+    // Some(0) preserves the fact that generations had been committed before;
+    // missing key files must never be treated as a fresh server identity.
     Ok(Some(maximum))
 }}
 
@@ -529,6 +539,27 @@ mod sanadesk_key_rotation_tests {
     }
 
     #[test]
+    fn torn_epoch_ledger_tail_is_truncated_to_last_committed_generation() {
+        let directory = tempdir().unwrap();
+        let (_, root_secret) = sign::gen_keypair();
+        let active = load_or_rotate_sanadesk_active_key(
+            &root_secret, directory.path(), 1_700_000_000
+        ).unwrap();
+        let ledger = directory.path().join(SANADESK_ACTIVE_EPOCH_LEDGER);
+        {
+            use std::io::Write;
+            let mut file = fs::OpenOptions::new().append(true).open(&ledger).unwrap();
+            file.write_all(b"2").unwrap(); // no newline: simulate an interrupted append
+            file.sync_all().unwrap();
+        }
+        let recovered = load_or_rotate_sanadesk_active_key(
+            &root_secret, directory.path(), 1_700_000_100
+        ).unwrap();
+        assert_eq!(recovered.epoch, active.epoch);
+        assert_eq!(fs::read_to_string(&ledger).unwrap(), "1\n");
+    }
+
+    #[test]
     fn missing_latest_active_key_never_resets_the_epoch() {
         let directory = tempdir().unwrap();
         let (_, root_secret) = sign::gen_keypair();
@@ -796,6 +827,8 @@ checks = (
     (common, "load_or_rotate_sanadesk_active_key", "active-key lifecycle missing"),
     (common, "operational_key_persists_and_rotates_after_365_days", "operational-key lifecycle unit test is missing"),
     (common, "missing_latest_active_key_never_resets_the_epoch", "active-key rollback recovery unit test is missing"),
+    (common, "torn_epoch_ledger_tail_is_truncated_to_last_committed_generation", "torn epoch-ledger recovery test is missing"),
+    (common, "let complete_len = if contents.ends_with", "torn epoch-ledger recovery logic is missing"),
     (common, "create_private_key_file", "create-only private-key storage missing"),
     (common, "fs::hard_link(&temporary_path, &path)", "atomic no-overwrite publication of the active private key is missing"),
     (common, "Failed to flush private key to stable storage", "private-key durability flush is missing"),
