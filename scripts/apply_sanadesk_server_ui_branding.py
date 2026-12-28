@@ -215,7 +215,7 @@ fn service_status(name: &str) -> String {
 write("ui/src/adapter/service/windows.rs", windows_service)
 
 run_cmd = r'''@echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 set "SERVICE=%~1"
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 set "NSSM=%~dp0nssm.exe"
@@ -242,6 +242,25 @@ if not exist "%NSSM%" (
 if not exist "%ROOT%\bin\%BINARY%" (
     echo ERROR: Missing server executable: "%ROOT%\bin\%BINARY%"
     exit /b 4
+)
+if /I "%SERVICE%"=="SanaDesk-ID" (
+    if not exist "%ROOT%\id_ed25519" (
+        echo ERROR: Existing SanaDesk root private key id_ed25519 is missing.
+        echo Restore the current server key pair. The root key is never regenerated.
+        exit /b 7
+    )
+    if not exist "%ROOT%\id_ed25519.pub" (
+        echo ERROR: Existing SanaDesk root public key id_ed25519.pub is missing.
+        exit /b 8
+    )
+    set "EXPECTED_ROOT_KEY=szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
+    set "ACTUAL_ROOT_KEY="
+    for /f "usebackq delims=" %%K in ("%ROOT%\id_ed25519.pub") do if not defined ACTUAL_ROOT_KEY set "ACTUAL_ROOT_KEY=%%K"
+    if not "!ACTUAL_ROOT_KEY!"=="!EXPECTED_ROOT_KEY!" (
+        echo ERROR: The existing server root key does not match the key embedded in SanaDesk clients.
+        echo Refusing to install the SanaDesk-ID service with a different identity.
+        exit /b 9
+    )
 )
 if not exist "%ROOT%\logs" mkdir "%ROOT%\logs"
 
