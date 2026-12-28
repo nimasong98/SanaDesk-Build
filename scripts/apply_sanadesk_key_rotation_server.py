@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""Add automatic root-certified operational signing-key rotation to SanaDesk ID server."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 2:
+    raise SystemExit("Usage: python apply_sanadesk_key_rotation_server.py <server-source-directory>")
+root = Path(sys.argv[1]).resolve()
+
+ROOT_PUBLIC_KEY = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
+
+def patch_once(rel: str, old: str, new: str) -> None:
+    path = root / rel
+    if not path.is_file():
+        raise SystemExit(f"ERROR: required server source file not found: {rel}")
+    data = path.read_text(encoding="utf-8")
+    count = data.count(old)
+    if count != 1:
+        raise SystemExit(
+            f"ERROR: expected exactly one key-rotation patch point in {rel}, found {count}: {old[:140]!r}"
+        )
+    path.write_text(data.replace(old, new, 1), encoding="utf-8", newline="")
+    print(f"PATCHED: {rel}")
+
+# The preceding server-assigned-ID patch already added RegisterPkResponse.id=3.
+# Add the signed certificate plus dual-signature fields. Legacy fields are kept.
+proto_rel = "libs/hbb_common/protos/rendezvous.proto"
+patch_once(
+    proto_rel,
+    """  int32 keep_alive = 2;
+  string id = 3;
+}""",
+    """  int32 keep_alive = 2;
+  string id = 3;
+  ServerKeyCertificate server_key_certificate = 4;
+}""",
+)
+patch_once(
+    proto_rel,
+    """  ServerKeyCertificate server_key_certificate = 4;
+}
+
+message PunchHoleResponse {""",
+    """  ServerKeyCertificate server_key_certificate = 4;
+}
+
+message ServerKeyCertificate {
+  uint64 epoch = 1;
+  uint64 issued_at = 2;
+  bytes public_key = 3;
+  // Root-signed message: domain || epoch || issued_at || expires_at || public_key.
+  bytes signature = 4;
+  uint64 expires_at = 5;
+}
+
+message PunchHoleResponse {""",
+)
+patch_once(
+    proto_rel,
+    """  string webrtc_sdp_answer = 12;
+}
+
+message ConfigUpdate {""",
+    """  string webrtc_sdp_answer = 12;
+  // New-client peer identity signature. The legacy pk field remains root-signed.
+  bytes sanadesk_pk = 13;
+  ServerKeyCertificate server_key_certificate = 14;
+}
+
+message ConfigUpdate {""",
+)
+patch_once(
+    proto_rel,
+    """  string webrtc_sdp_answer = 12;
+}
+
+message SoftwareUpdate {""",
+    """  string webrtc_sdp_answer = 12;
+  // New-client peer identity signature. The existing pk oneof remains unchanged.
+  bytes sanadesk_pk = 13;
+  ServerKeyCertificate server_key_certificate = 14;
+}
+
+message SoftwareUpdate {""",
+)
+
+common_rel = "src/common.rs"
+patch_once(
+    common_rel,
+    "use sodiumoxide::crypto::sign;",
+    "use sodiumoxide::crypto::sign;\nuse hbb_common::rendezvous_proto::ServerKeyCertificate;",
+)
+patch_once(
+    common_rel,
+    "const MAX_KEY_SYMLINKS: usize = 40;",
+    f"""const MAX_KEY_SYMLINKS: usize = 40;
+
+/// The client-pinned Ed25519 root key. Its private key remains id_ed25519 and
+/// is never rotated by the automatic operational-key lifecycle.
+pub const SANADESK_ROOT_PUBLIC_KEY: &str = "{ROOT_PUBLIC_KEY}";
+pub const SANADESK_ACTIVE_ROTATION_SECS: u64 = 365 * 24 * 60 * 60;
+pub const SANADESK_CERT_VALIDITY_SECS: u64 = 400 * 24 * 60 * 60;
+const SANADESK_ACTIVE_KEY_PREFIX: &str = "id_ed25519.active.";
+const SANADESK_ACTIVE_EPOCH_LEDGER: &str = "id_ed25519.active.epoch";
+
+#[derive(Clone)]
+pub struct SanaDeskActiveKey {{
+    pub epoch: u64,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub public_key: Vec<u8>,
+    pub secret_key: sign::SecretKey,
+    pub certificate: ServerKeyCertificate,
+}}
+
+fn sanadesk_active_key_path(dir: &Path, epoch: u64) -> PathBuf {{
+    dir.join(format!("{{SANADESK_ACTIVE_KEY_PREFIX}}{{epoch}}"))
+}}
+
+fn read_sanadesk_epoch_ledger(dir: &Path) -> ResultType<Option<u64>> {{
+    let path = dir.join(SANADESK_ACTIVE_EPOCH_LEDGER);
+    let contents = match fs::read_to_string(&path) {{
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err).context("Failed to read SanaDesk active-key epoch ledger"),
+    }};
+    let mut maximum = 0u64;
+    let mut found = false;
+    for line in contents.lines() {{
+        let value = line
+            .trim()
+            .parse::<u64>()
+            .context("Malformed SanaDesk active-key epoch ledger")?;
+        hbb_common::anyhow::ensure!(value > 0, "Invalid zero generation in SanaDesk active-key epoch ledger");
+        maximum = maximum.max(value);
+        found = true;
+    }}
+    hbb_common::anyhow::ensure!(
+        found,
+        "SanaDesk active-key epoch ledger exists but contains no generations"
+    );
+    Ok(Some(maximum))
+}}
+
+fn append_sanadesk_epoch_ledger(dir: &Path, epoch: u64) -> ResultType<()> {{
+    use std::io::Write;
+    let path = dir.join(SANADESK_ACTIVE_EPOCH_LEDGER);
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .with_context(|| format!("Failed to open {{}}", path.display()))?;
+    writeln!(file, "{{epoch}}")?;
+    file.sync_all()?;
+    Ok(())
+}}
+
+fn scan_sanadesk_active_key_epochs(dir: &Path) -> ResultType<Vec<(u64, PathBuf)>> {{
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir)? {{
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {{
+            continue;
+        }};
+        let Some(suffix) = name.strip_prefix(SANADESK_ACTIVE_KEY_PREFIX) else {{
+            continue;
+        }};
+        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {{
+            continue;
+        }}
+        let epoch = suffix
+            .parse::<u64>()
+            .context("Invalid SanaDesk active-key filename generation")?;
+        hbb_common::anyhow::ensure!(epoch > 0, "Invalid zero generation in SanaDesk active-key filename");
+        if entry.file_type()?.is_file() {{
+            found.push((epoch, entry.path()));
+        }}
+    }}
+    found.sort_by_key(|item| item.0);
+    Ok(found)
+}}
+
+fn sign_sanadesk_key_certificate(
+    root_sk: &sign::SecretKey,
+    epoch: u64,
+    issued_at: u64,
+    expires_at: u64,
+    public_key: &[u8],
+) -> ServerKeyCertificate {{
+    let mut payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
+    payload.extend_from_slice(&epoch.to_le_bytes());
+    payload.extend_from_slice(&issued_at.to_le_bytes());
+    payload.extend_from_slice(&expires_at.to_le_bytes());
+    payload.extend_from_slice(public_key);
+    ServerKeyCertificate {{
+        epoch,
+        issued_at,
+        expires_at,
+        public_key: public_key.to_vec().into(),
+        signature: sign::sign(&payload, root_sk).into(),
+        ..Default::default()
+    }}
+}}
+
+fn read_sanadesk_active_key(
+    dir: &Path,
+    epoch: u64,
+    root_sk: &sign::SecretKey,
+) -> ResultType<SanaDeskActiveKey> {{
+    let path = sanadesk_active_key_path(dir, epoch);
+    let contents = fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read SanaDesk active key {{}}", path.display()))?;
+    let lines: Vec<&str> = contents.lines().collect();
+    hbb_common::anyhow::ensure!(
+        lines.len() == 3 && lines[0] == "SANADESK-ACTIVE-KEY-V1",
+        "Malformed SanaDesk active-key file: {{}}",
+        path.display()
+    );
+    let stored_epoch = lines[1]
+        .parse::<u64>()
+        .context("Malformed generation in SanaDesk active-key file")?;
+    hbb_common::anyhow::ensure!(
+        stored_epoch == epoch,
+        "SanaDesk active-key file generation does not match its filename"
+    );
+    let issued_at = lines[2]
+        .split_once(':')
+        .map(|(_, value)| value)
+        .unwrap_or(lines[2])
+        .parse::<u64>()
+        .context("Malformed creation timestamp in SanaDesk active-key file")?;
+    let secret_line = lines
+        .get(3)
+        .copied()
+        .or_else(|| contents.lines().nth(3))
+        .unwrap_or_default();
+    // Version 1 format is header, epoch, timestamp, secret on four lines.
+    hbb_common::anyhow::ensure!(
+        !secret_line.is_empty(),
+        "Missing secret material in SanaDesk active-key file"
+    );
+    let secret_bytes = base64::decode(secret_line)
+        .context("Malformed SanaDesk active-key base64 secret")?;
+    let secret_key = sign::SecretKey::from_slice(&secret_bytes)
+        .ok_or_else(|| hbb_common::anyhow::anyhow!("Malformed SanaDesk active Ed25519 private key"))?;
+    let public_key = secret_key.public_key().0.to_vec();
+    let public_path = PathBuf::from(format!("{}.pub", path.display()));
+    let public_b64 = base64::encode(&public_key);
+    write_public_key(
+        &public_path.to_string_lossy(),
+        &public_b64,
+        true,
+    )?;
+    let expires_at = issued_at.saturating_add(SANADESK_CERT_VALIDITY_SECS);
+    let certificate = sign_sanadesk_key_certificate(
+        root_sk,
+        epoch,
+        issued_at,
+        expires_at,
+        &public_key,
+    );
+    Ok(SanaDeskActiveKey {{
+        epoch,
+        issued_at,
+        expires_at,
+        public_key,
+        secret_key,
+        certificate,
+    }})
+}}
+
+fn create_sanadesk_active_key(
+    dir: &Path,
+    epoch: u64,
+    issued_at: u64,
+    root_sk: &sign::SecretKey,
+) -> ResultType<SanaDeskActiveKey> {{
+    let (public_key, secret_key) = sign::gen_keypair();
+    let path = sanadesk_active_key_path(dir, epoch);
+    let contents = format!(
+        "SANADESK-ACTIVE-KEY-V1\\n{{epoch}}\\n{{issued_at}}\\n{{}}\\n",
+        base64::encode(&secret_key)
+    );
+    create_private_key_file(
+        &path.to_string_lossy(),
+        contents.as_bytes(),
+    )
+    .with_context(|| format!("Failed to create SanaDesk active key {{}}", path.display()))?;
+    let public_b64 = base64::encode(&public_key.0);
+    let public_path = PathBuf::from(format!("{}.pub", path.display()));
+    write_public_key(
+        &public_path.to_string_lossy(),
+        &public_b64,
+        true,
+    )?;
+    append_sanadesk_epoch_ledger(dir, epoch)?;
+    let expires_at = issued_at.saturating_add(SANADESK_CERT_VALIDITY_SECS);
+    let certificate = sign_sanadesk_key_certificate(
+        root_sk,
+        epoch,
+        issued_at,
+        expires_at,
+        &public_key.0,
+    );
+    Ok(SanaDeskActiveKey {{
+        epoch,
+        issued_at,
+        expires_at,
+        public_key: public_key.0.to_vec(),
+        secret_key,
+        certificate,
+    }})
+}}
+
+/// Loads the highest persisted SanaDesk operational key and rotates it after
+/// 365 days. Every generation is a new create-only file, and the append-only
+/// epoch ledger prevents silent rollback if a newer private key is deleted.
+pub fn load_or_rotate_sanadesk_active_key(
+    root_sk: &sign::SecretKey,
+    dir: &Path,
+    now: u64,
+) -> ResultType<SanaDeskActiveKey> {{
+    let ledger_epoch = read_sanadesk_epoch_ledger(dir)?;
+    let key_files = scan_sanadesk_active_key_epochs(dir)?;
+
+    if key_files.is_empty() {{
+        hbb_common::anyhow::ensure!(
+            ledger_epoch.is_none(),
+            "SanaDesk active-key files are missing while the epoch ledger records a prior generation; refusing to reset the key"
+        );
+        return create_sanadesk_active_key(dir, 1, now, root_sk);
+    }}
+
+    let (highest_epoch, _) = key_files.last().unwrap();
+    if let Some(ledger) = ledger_epoch {{
+        hbb_common::anyhow::ensure!(
+            ledger <= *highest_epoch,
+            "SanaDesk active-key rollback detected: epoch ledger is {{ledger}}, latest key file is {{highest_epoch}}"
+        );
+        hbb_common::anyhow::ensure!(
+            *highest_epoch <= ledger.saturating_add(1),
+            "SanaDesk active-key generation jumped beyond the epoch ledger"
+        );
+    }} else {{
+        hbb_common::anyhow::ensure!(
+            *highest_epoch == 1,
+            "SanaDesk active-key epoch ledger is missing for a non-initial generation"
+        );
+    }}
+
+    let mut active = read_sanadesk_active_key(dir, *highest_epoch, root_sk)?;
+    if ledger_epoch.unwrap_or(0) < active.epoch {{
+        // Recover a crash after the create-only key file was committed but before
+        // the corresponding ledger append completed.
+        append_sanadesk_epoch_ledger(dir, active.epoch)?;
+    }}
+
+    if now.saturating_sub(active.issued_at) >= SANADESK_ACTIVE_ROTATION_SECS {{
+        let next_epoch = active
+            .epoch
+            .checked_add(1)
+            .ok_or_else(|| hbb_common::anyhow::anyhow!("SanaDesk active-key generation exhausted"))?;
+        active = create_sanadesk_active_key(dir, next_epoch, now, root_sk)?;
+        log::info!(
+            "Automatically rotated SanaDesk operational signing key to generation {}",
+            active.epoch
+        );
+    }}
+    Ok(active)
+}
+""",
+)
+
+rv_rel = "src/rendezvous_server.rs"
+patch_once(
+    rv_rel,
+    "        sync::{mpsc, Mutex},",
+    "        sync::{mpsc, Mutex, RwLock},",
+)
+patch_once(
+    rv_rel,
+    "    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},",
+    "    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},\n    path::Path,",
+)
+patch_once(
+    rv_rel,
+    """    local_ip: String,
+    sk: Option<sign::SecretKey>,
+}""",
+    """    local_ip: String,
+    sk: Option<sign::SecretKey>,
+    active_key: Arc<RwLock<SanaDeskActiveKey>>,
+}""",
+)
+startup_block = r"""        if !Path::new("id_ed25519").is_file() {
+            bail!(
+                "SanaDesk root private key id_ed25519 is missing. Restore the existing key pair; the pinned root key is never regenerated."
+            );
+        }
+        let (key, sk) = Self::get_server_sk(key)?;
+        if key != SANADESK_ROOT_PUBLIC_KEY {
+            bail!(
+                "SanaDesk root-key mismatch. Expected the public key pinned in the clients; refusing to start with a different server identity."
+            );
+        }
+        let root_sk = sk
+            .as_ref()
+            .ok_or_else(|| hbb_common::anyhow::anyhow!("SanaDesk root private signing key is unavailable"))?
+            .clone();
+        let initial_active_key =
+            load_or_rotate_sanadesk_active_key(&root_sk, Path::new("."), now())?;
+        let active_key = Arc::new(RwLock::new(initial_active_key));
+        let rotation_state = active_key.clone();
+        let rotation_root = root_sk.clone();
+        tokio::spawn(async move {
+            let mut rotation_check = interval(Duration::from_secs(60 * 60));
+            loop {
+                rotation_check.tick().await;
+                let root_for_worker = rotation_root.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    load_or_rotate_sanadesk_active_key(
+                        &root_for_worker,
+                        Path::new("."),
+                        now(),
+                    )
+                })
+                .await;
+                match result {
+                    Ok(Ok(updated)) => {
+                        let previous_epoch = rotation_state.read().await.epoch;
+                        if updated.epoch > previous_epoch {
+                            log::info!(
+                                "SanaDesk operational key rotation completed: generation {}",
+                                updated.epoch
+                            );
+                        }
+                        *rotation_state.write().await = updated;
+                    }
+                    Ok(Err(err)) => {
+                        log::error!("SanaDesk operational-key maintenance failed: {:#}", err);
+                    }
+                    Err(err) => {
+                        log::error!("SanaDesk operational-key maintenance task failed: {}", err);
+                    }
+                }
+            }
+        });
+"""
+patch_once(
+    rv_rel,
+    "        let (key, sk) = Self::get_server_sk(key)?;\n",
+    startup_block,
+)
+patch_once(
+    rv_rel,
+    """                sk,
+                mask,
+                local_ip,""",
+    """                sk,
+                mask,
+                local_ip,
+                active_key,""",
+)
+
+# The UDP and TCP registration replies both carry the same current certificate.
+rv_path = root / rv_rel
+rv_text = rv_path.read_text(encoding="utf-8")
+register_pattern = re.compile(
+    r'(msg_out\.set_register_pk_response\(RegisterPkResponse \{\n'
+    r'\s+result: result\.into\(\),\n'
+    r'\s+id,\n)'
+    r'(\s+\.\.Default::default\(\)\n\s+\}\);)'
+)
+rv_text, register_count = register_pattern.subn(
+    r'\1                        server_key_certificate: MessageField::from_option(Some(self.current_server_key_certificate().await)),\n\2',
+    rv_text,
+)
+if register_count != 2:
+    raise SystemExit(
+        f"ERROR: expected two server-issued-ID RegisterPkResponse handlers, patched {register_count}"
+    )
+rv_path.write_text(rv_text, encoding="utf-8", newline="")
+print("PATCHED: src/rendezvous_server.rs (registration certificate delivery)")
+
+patch_once(
+    rv_rel,
+    """                    if !id.is_empty() {
+                        let pk = self.get_pk(&rr.version, id.to_owned()).await;
+                        rr.set_pk(pk);
+                    }""",
+    """                    if !id.is_empty() {
+                        let (legacy_pk, operational_pk, certificate) =
+                            self.get_signed_peer_identity(&rr.version, id.to_owned()).await;
+                        rr.set_pk(legacy_pk);
+                        rr.sanadesk_pk = operational_pk;
+                        rr.server_key_certificate = certificate;
+                    }""",
+)
+patch_once(
+    rv_rel,
+    """        let mut msg_out = RendezvousMessage::new();
+        let mut p = PunchHoleResponse {
+            socket_addr: AddrMangle::encode(addr).into(),
+            pk: self.get_pk(&phs.version, phs.id).await,
+            relay_server: phs.relay_server.clone(),
+            ..Default::default()
+        };""",
+    """        let (legacy_pk, operational_pk, certificate) =
+            self.get_signed_peer_identity(&phs.version, phs.id).await;
+        let mut msg_out = RendezvousMessage::new();
+        let mut p = PunchHoleResponse {
+            socket_addr: AddrMangle::encode(addr).into(),
+            pk: legacy_pk,
+            sanadesk_pk: operational_pk,
+            server_key_certificate: certificate,
+            relay_server: phs.relay_server.clone(),
+            ..Default::default()
+        };""",
+)
+patch_once(
+    rv_rel,
+    """        let mut msg_out = RendezvousMessage::new();
+        let mut p = PunchHoleResponse {
+            socket_addr: la.local_addr.clone(),
+            pk: self.get_pk(&la.version, la.id).await,
+            relay_server: la.relay_server,
+            ..Default::default()
+        };""",
+    """        let (legacy_pk, operational_pk, certificate) =
+            self.get_signed_peer_identity(&la.version, la.id).await;
+        let mut msg_out = RendezvousMessage::new();
+        let mut p = PunchHoleResponse {
+            socket_addr: la.local_addr.clone(),
+            pk: legacy_pk,
+            sanadesk_pk: operational_pk,
+            server_key_certificate: certificate,
+            relay_server: la.relay_server,
+            ..Default::default()
+        };""",
+)
+old_get_pk = r"""    #[inline]
+    async fn get_pk(&mut self, version: &str, id: String) -> Bytes {
+        if version.is_empty() || self.inner.sk.is_none() {
+            Bytes::new()
+        } else {
+            match self.pm.get(&id).await {
+                Some(peer) => {
+                    let pk = peer.read().await.pk.clone();
+                    sign::sign(
+                        &hbb_common::message_proto::IdPk {
+                            id,
+                            pk,
+                            ..Default::default()
+                        }
+                        .write_to_bytes()
+                        .unwrap_or_default(),
+                        self.inner.sk.as_ref().unwrap(),
+                    )
+                    .into()
+                }
+                _ => Bytes::new(),
+            }
+        }
+    }"""
+new_get_pk = r"""    async fn current_server_key_certificate(&self) -> ServerKeyCertificate {
+        self.inner.active_key.read().await.certificate.clone()
+    }
+
+    /// Returns both signatures for wire compatibility:
+    /// legacy clients verify the root-signed pk field; new clients verify the
+    /// operational signature only after validating the adjacent root certificate.
+    async fn get_signed_peer_identity(
+        &self,
+        version: &str,
+        id: String,
+    ) -> (Bytes, Bytes, MessageField<ServerKeyCertificate>) {
+        if version.is_empty() || self.inner.sk.is_none() {
+            return (Bytes::new(), Bytes::new(), MessageField::none());
+        }
+        let Some(peer) = self.pm.get(&id).await else {
+            return (Bytes::new(), Bytes::new(), MessageField::none());
+        };
+        let peer_pk = peer.read().await.pk.clone();
+        let payload = hbb_common::message_proto::IdPk {
+            id,
+            pk: peer_pk,
+            ..Default::default()
+        }
+        .write_to_bytes()
+        .unwrap_or_default();
+        let legacy_signature: Bytes =
+            sign::sign(&payload, self.inner.sk.as_ref().unwrap()).into();
+        let active = self.inner.active_key.read().await;
+        let operational_signature: Bytes = sign::sign(&payload, &active.secret_key).into();
+        let certificate =
+            MessageField::from_option(Some(active.certificate.clone()));
+        (legacy_signature, operational_signature, certificate)
+    }"""
+patch_once(rv_rel, old_get_pk, new_get_pk)
+
+# Validate all request/response paths and fail closed if any legacy-only server
+# signing path remains wired into the new server response handlers.
+db = (root / "src/database.rs").read_text(encoding="utf-8")
+rv = (root / rv_rel).read_text(encoding="utf-8")
+proto = (root / proto_rel).read_text(encoding="utf-8")
+common = (root / common_rel).read_text(encoding="utf-8")
+checks = (
+    (proto, "ServerKeyCertificate server_key_certificate = 4;", "RegisterPkResponse certificate field missing"),
+    (proto, "bytes sanadesk_pk = 13;", "operational identity signature field missing"),
+    (proto, "ServerKeyCertificate server_key_certificate = 14;", "peer response certificate field missing"),
+    (proto, "uint64 expires_at = 5;", "certificate expiration field missing"),
+    (common, "pub const SANADESK_ROOT_PUBLIC_KEY", "pinned root-key check missing"),
+    (common, "SANADESK_ACTIVE_ROTATION_SECS", "automatic rotation interval missing"),
+    (common, "SANADESK_ACTIVE_EPOCH_LEDGER", "anti-rollback server ledger missing"),
+    (common, "load_or_rotate_sanadesk_active_key", "active-key lifecycle missing"),
+    (common, "create_private_key_file", "create-only private-key storage missing"),
+    (rv, "SanaDesk root-key mismatch", "server root-key startup check missing"),
+    (rv, "active_key: Arc<RwLock<SanaDeskActiveKey>>", "shared active-key state missing"),
+    (rv, "server_key_certificate: MessageField::from_option(Some(self.current_server_key_certificate().await))", "registration certificate is missing"),
+    (rv, "self.get_signed_peer_identity(&rr.version", "RelayResponse is not dual-signed"),
+    (rv, "self.get_signed_peer_identity(&phs.version", "PunchHoleResponse is not dual-signed"),
+    (rv, "self.get_signed_peer_identity(&la.version", "LocalAddr/PunchHoleResponse is not dual-signed"),
+    (rv, "async fn get_signed_peer_identity(", "dual-signing implementation missing"),
+    (rv, "sign::sign(&payload, &active.secret_key)", "active key is not used to sign peer identities"),
+    (rv, "sign::sign(&payload, self.inner.sk.as_ref().unwrap())", "legacy root signature was not preserved"),
+    (rv, "self.get_pk(", "obsolete get_pk call remains"),
+)
+missing = [message for source, needle, message in checks if needle not in source]
+if missing:
+    raise SystemExit("ERROR: SanaDesk server key-rotation validation failed: " + "; ".join(missing))
+
+print("SUCCESS: SanaDesk server operational-key rotation patch validated.")
+print(" - id_ed25519 remains the pinned root/licence key and is never regenerated.")
+print(" - A separate versioned operational key rotates automatically every 365 days.")
+print(" - A root-signed certificate is delivered over RegisterPkResponse, PunchHoleResponse and RelayResponse.")
+print(" - Legacy root signatures are preserved beside the new operational signatures.")
+print(" - The append-only epoch ledger prevents server-side key rollback.")
+print(" - No domain, URL, HTTP API, or external key service is used.")
