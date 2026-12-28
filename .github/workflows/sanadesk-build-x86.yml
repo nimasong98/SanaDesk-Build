@@ -13,7 +13,7 @@ on:
       server_ip:
         description: 'SanaDesk test/final server IP or hostname'
         required: true
-        default: 'sanadesk.sanacosoft.ir'
+        default: '37.255.254.139'
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ env:
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
   X86_TARGET: i686-pc-windows-msvc
   SCITER_X86_COMMIT: 674e07d3066ca9a92ced3816203ab6b652629d1e
-  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || 'sanadesk.sanacosoft.ir' }}
+  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || '37.255.254.139' }}
 
 jobs:
   build-windows-x86:
