@@ -215,7 +215,7 @@ fn read_sanadesk_active_key(
         .with_context(|| format!("Failed to read SanaDesk active key {{}}", path.display()))?;
     let lines: Vec<&str> = contents.lines().collect();
     hbb_common::anyhow::ensure!(
-        lines.len() == 3 && lines[0] == "SANADESK-ACTIVE-KEY-V1",
+        lines.len() == 4 && lines[0] == "SANADESK-ACTIVE-KEY-V1",
         "Malformed SanaDesk active-key file: {{}}",
         path.display()
     );
@@ -227,16 +227,9 @@ fn read_sanadesk_active_key(
         "SanaDesk active-key file generation does not match its filename"
     );
     let issued_at = lines[2]
-        .split_once(':')
-        .map(|(_, value)| value)
-        .unwrap_or(lines[2])
         .parse::<u64>()
         .context("Malformed creation timestamp in SanaDesk active-key file")?;
-    let secret_line = lines
-        .get(3)
-        .copied()
-        .or_else(|| contents.lines().nth(3))
-        .unwrap_or_default();
+    let secret_line = lines[3];
     // Version 1 format is header, epoch, timestamp, secret on four lines.
     hbb_common::anyhow::ensure!(
         !secret_line.is_empty(),
