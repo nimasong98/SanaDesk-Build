@@ -339,7 +339,7 @@ patch_once(
     fn legacy_server_signature_remains_available_without_certificate() {
         let legacy = b"legacy-root-signed-idpk";
         let selected = select_sanadesk_peer_signature(None, b"", legacy).unwrap();
-        assert_eq!(selected, legacy);
+        assert_eq!(selected.as_slice(), &legacy[..]);
     }""",
 )
 mediator_rel = "src/rendezvous_mediator.rs"
