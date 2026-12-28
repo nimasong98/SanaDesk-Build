@@ -88,7 +88,9 @@ new_mediator = '''                let servers = Config::get_rendezvous_servers()
                             // Never downgrade to the IP route for an identity,
                             // licence, or cryptographic verification failure.
                             let non_transport_failure = [
-                                "certificate", "signature", "public key", "key mismatch",
+                                "certificate", "signature", "signature mismatch", "failed to verify", "invalid public key",
+                                "public key does not match", "wrong their public length", "invalid key exchange",
+                                "public key", "key mismatch",
                                 "uuid mismatch", "license mismatch", "licence mismatch",
                                 "not deployed", "too frequent", "permission denied",
                             ]
@@ -432,8 +434,10 @@ patch_once(
                 if let Err(err) = secure_tcp(&mut socket, key).await {
                     let message = format!("{:#}", err).to_ascii_lowercase();
                     if [
-                        "certificate", "signature verification", "failed to verify",
-                        "verification failed", "invalid signature", "public key mismatch",
+                        "certificate", "signature verification", "signature mismatch", "failed to verify",
+                        "verification failed", "invalid signature", "invalid public key",
+                        "public key does not match", "wrong their public length", "invalid key exchange",
+                        "missing or invalid signed key exchange", "public key mismatch",
                         "key mismatch", "hostname mismatch", "unknown issuer",
                     ]
                     .iter()
@@ -787,8 +791,10 @@ patch_once(
             .map(|err| {
                 let message = format!("{:#}", err).to_ascii_lowercase();
                 [
-                    "certificate", "signature verification", "public key mismatch",
-                    "key mismatch", "hostname mismatch", "unknown issuer",
+                    "certificate", "signature verification", "signature mismatch", "failed to verify",
+                    "invalid signature", "invalid public key", "public key does not match",
+                    "wrong their public length", "invalid key exchange", "missing or invalid signed key exchange",
+                    "public key mismatch", "key mismatch", "hostname mismatch", "unknown issuer",
                     "license mismatch", "licence mismatch",
                 ]
                 .iter()
