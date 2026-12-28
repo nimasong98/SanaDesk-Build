@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+"""Add ordered SanaDesk domain-first/IP-backup transport handling to the pinned RustDesk client."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+if len(sys.argv) != 2:
+    raise SystemExit("Usage: python apply_sanadesk_failover.py <source-directory>")
+root = Path(sys.argv[1]).resolve()
+
+PRIMARY_ID = "9950.sanacosoft.ir:9950"
+BACKUP_ID = "37.255.254.139:9950"
+PRIMARY_NAT = "9949.sanacosoft.ir:9949"
+BACKUP_NAT = "37.255.254.139:9949"
+PRIMARY_RELAY = "9951.sanacosoft.ir:9951"
+BACKUP_RELAY = "37.255.254.139:9951"
+
+
+def patch_once(rel: str, old: str, new: str) -> None:
+    path = root / rel
+    if not path.is_file():
+        raise SystemExit(f"ERROR: required source file not found: {rel}")
+    data = path.read_text(encoding="utf-8")
+    count = data.count(old)
+    if count != 1:
+        raise SystemExit(f"ERROR: expected exactly one match in {rel}, found {count}: {old[:140]!r}")
+    path.write_text(data.replace(old, new, 1), encoding="utf-8", newline="")
+    print(f"PATCHED: {rel}")
+
+
+# The stock mediator starts every configured rendezvous server concurrently.
+# SanaDesk requires deterministic primary-first behavior. A transport error
+# moves to the next endpoint; a manual restart returns to the primary.
+mediator_rel = "src/rendezvous_mediator.rs"
+patch_once(
+    mediator_rel,
+    "    futures::future::join_all,\n",
+    "",
+)
+old_mediator = '''                let mut futs = Vec::new();
+                let servers = Config::get_rendezvous_servers();
+                SHOULD_EXIT.store(false, Ordering::SeqCst);
+                MANUAL_RESTARTED.store(false, Ordering::SeqCst);
+                for host in servers.clone() {
+                    let server = server.clone();
+                    let timeout = timeout.clone();
+                    futs.push(tokio::spawn(async move {
+                        if let Err(err) = Self::start(server, host).await {
+                            #[cfg(target_os = "macos")]
+                            if crate::platform::is_host_unreachable_error(&err) {
+                                // An app update can briefly invalidate its Local Network policy.
+                                *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
+                            }
+                            let err = format!("rendezvous mediator error: {err}");
+                            // When user reboot, there might be below error, waiting too long
+                            // (CONNECT_TIMEOUT 18s) will make user think there is bug
+                            if err.contains("10054") || err.contains("11001") {
+                                // No such host is known. (os error 11001)
+                                // An existing connection was forcibly closed by the remote host. (os error 10054): also happens for UDP
+                                *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
+                            }
+                            log::error!("{err}");
+                        }
+                        // SHOULD_EXIT here is to ensure once one exits, the others also exit.
+                        SHOULD_EXIT.store(true, Ordering::SeqCst);
+                    }));
+                }
+                join_all(futs).await;'''
+new_mediator = '''                let servers = Config::get_rendezvous_servers();
+                SHOULD_EXIT.store(false, Ordering::SeqCst);
+                MANUAL_RESTARTED.store(false, Ordering::SeqCst);
+                let mut connected_endpoint = false;
+                for host in servers {
+                    if SHOULD_EXIT.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    log::info!("Trying SanaDesk rendezvous endpoint in configured priority order: {}", host);
+                    match Self::start(server.clone(), host.clone()).await {
+                        Ok(()) => {
+                            // A clean return is normally a manual service restart.
+                            connected_endpoint = true;
+                            break;
+                        }
+                        Err(err) => {
+                            #[cfg(target_os = "macos")]
+                            if crate::platform::is_host_unreachable_error(&err) {
+                                *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
+                            }
+                            let message = format!("rendezvous mediator error for {}: {err}", host);
+                            if message.contains("10054") || message.contains("11001") {
+                                *timeout.write().unwrap() = FAST_RETRY_TIMEOUT;
+                            }
+                            log::error!("{message}; trying the next SanaDesk endpoint if available");
+                        }
+                    }
+                    if SHOULD_EXIT.load(Ordering::SeqCst) {
+                        connected_endpoint = true;
+                        break;
+                    }
+                }
+                if !connected_endpoint && !SHOULD_EXIT.load(Ordering::SeqCst) {
+                    log::error!("All configured SanaDesk rendezvous endpoints failed; retrying the primary after the normal backoff");
+                }'''
+patch_once(mediator_rel, old_mediator, new_mediator)
+
+# UDP itself is connectionless: socket creation succeeds even when the server
+# is down. After eight unanswered registration attempts, return an error so the
+# ordered mediator loop can activate the IP backup instead of staying stuck.
+patch_once(
+    mediator_rel,
+    "        const MAX_FAILS2: i64 = 4;\n        const DNS_INTERVAL: i64 = 60_000;",
+    "        const MAX_FAILS2: i64 = 4;\n        const MAX_ENDPOINT_FAILS: i64 = 8;\n        const DNS_INTERVAL: i64 = 60_000;",
+)
+patch_once(
+    mediator_rel,
+    '''                        if timeout {
+                            fails += 1;
+                            if fails >= MAX_FAILS2 {
+                                Config::update_latency(&host, -1);
+                                old_latency = 0;
+                                if last_dns_check.elapsed().as_millis() as i64 > DNS_INTERVAL {
+                                    // in some case of network reconnect (dial IP network),
+                                    // old UDP socket not work any more after network recover
+                                    if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
+                                        socket = s;
+                                        rz.addr = new_addr.clone();
+                                        addr = new_addr;
+                                    }
+                                    last_dns_check = Instant::now();
+                                }
+                            } else if fails >= MAX_FAILS1 {
+                                Config::update_latency(&host, 0);
+                                old_latency = 0;
+                            }
+                        }
+                        rz.register_peer(Sink::Framed(&mut socket, &addr)).await?;''',
+    '''                        if timeout {
+                            fails += 1;
+                            if fails >= MAX_FAILS2 {
+                                Config::update_latency(&host, -1);
+                                old_latency = 0;
+                                if last_dns_check.elapsed().as_millis() as i64 > DNS_INTERVAL {
+                                    // in some case of network reconnect (dial IP network),
+                                    // old UDP socket not work any more after network recover
+                                    if let Some((s, new_addr)) = socket_client::rebind_udp_for(&rz.host).await? {
+                                        socket = s;
+                                        rz.addr = new_addr.clone();
+                                        addr = new_addr;
+                                    }
+                                    last_dns_check = Instant::now();
+                                }
+                            } else if fails >= MAX_FAILS1 {
+                                Config::update_latency(&host, 0);
+                                old_latency = 0;
+                            }
+                            if fails >= MAX_ENDPOINT_FAILS {
+                                bail!(
+                                    "SanaDesk rendezvous endpoint {} did not answer {} consecutive UDP registrations",
+                                    host,
+                                    fails
+                                );
+                            }
+                        }
+                        rz.register_peer(Sink::Framed(&mut socket, &addr)).await?;''',
+)
+
+# NAT TCP has two different service hostnames. The old increase_port approach
+# retained the ID hostname and accidentally tried 9950-domain:9949.
+common_rel = "src/common.rs"
+common_path = root / common_rel
+if not common_path.is_file():
+    raise SystemExit(f"ERROR: required source file not found: {common_rel}")
+common_text = common_path.read_text(encoding="utf-8")
+nat_pattern = re.compile(
+    r"    let server1 = Config::get_rendezvous_server\(\);\n"
+    r".*?"
+    r"    let ok = port1 > 0 && port2 > 0;",
+    re.S,
+)
+nat_replacement = '''    let mut endpoint_pairs = Vec::<(String, String)>::new();
+    for configured in Config::get_rendezvous_servers() {
+        let id_endpoint = socket_client::check_port(&configured, RENDEZVOUS_PORT);
+        let nat_endpoint = if id_endpoint.starts_with("9950.sanacosoft.ir") {
+            "9949.sanacosoft.ir:9949".to_owned()
+        } else {
+            crate::increase_port(&id_endpoint, -1)
+        };
+        if !endpoint_pairs.iter().any(|pair| pair.0 == id_endpoint) {
+            endpoint_pairs.push((id_endpoint, nat_endpoint));
+        }
+    }
+    if endpoint_pairs.is_empty() {
+        let id_endpoint = Config::get_rendezvous_server();
+        let nat_endpoint = crate::increase_port(&id_endpoint, -1);
+        endpoint_pairs.push((id_endpoint, nat_endpoint));
+    }
+
+    let mut msg_out = RendezvousMessage::new();
+    let serial = Config::get_serial();
+    msg_out.set_test_nat_request(TestNatRequest {
+        serial,
+        ..Default::default()
+    });
+    let mut port1 = 0;
+    let mut port2 = 0;
+    let mut local_addr = None;
+    for (id_endpoint, nat_endpoint) in endpoint_pairs {
+        let mut pair_ports = [0i32; 2];
+        let mut pair_ok = true;
+        for (index, server) in [id_endpoint, nat_endpoint].into_iter().enumerate() {
+            let mut socket = match socket_client::connect_tcp_local(
+                &server,
+                local_addr,
+                CONNECT_TIMEOUT,
+            )
+            .await
+            {
+                Ok(socket) => socket,
+                Err(err) => {
+                    log::warn!("NAT TCP probe to {} failed: {}", server, err);
+                    pair_ok = false;
+                    break;
+                }
+            };
+            if local_addr.is_none() {
+                local_addr = Some(socket.local_addr());
+                Config::set_option(
+                    "local-ip-addr".to_owned(),
+                    socket.local_addr().ip().to_string(),
+                );
+            }
+            if let Err(err) = socket.send(&msg_out).await {
+                log::warn!("NAT TCP request to {} failed: {}", server, err);
+                pair_ok = false;
+                break;
+            }
+            if let Some(msg_in) = get_next_nonkeyexchange_msg(&mut socket, None).await {
+                if let Some(rendezvous_message::Union::TestNatResponse(tnr)) = msg_in.union {
+                    log::debug!("Got NAT response from {}: port={}", server, tnr.port);
+                    pair_ports[index] = tnr.port;
+                }
+            }
+            if pair_ports[index] <= 0 {
+                pair_ok = false;
+                break;
+            }
+        }
+        if pair_ok && pair_ports[0] > 0 && pair_ports[1] > 0 {
+            port1 = pair_ports[0];
+            port2 = pair_ports[1];
+            break;
+        }
+    }
+    let ok = port1 > 0 && port2 > 0;'''
+common_text, nat_count = nat_pattern.subn(nat_replacement, common_text, count=1)
+if nat_count != 1:
+    raise SystemExit(f"ERROR: expected one NAT probe implementation in {common_rel}, found {nat_count}")
+common_path.write_text(common_text, encoding="utf-8", newline="")
+print("PATCHED: src/common.rs (service-specific NAT TCP endpoints and fallback)")
+
+# A relay peer may advertise the SanaDesk relay hostname. Only that exact
+# service is given the fixed-IP backup; arbitrary peer-provided relay servers
+# retain upstream behavior and are never silently redirected.
+client_rel = "src/client.rs"
+patch_once(
+    client_rel,
+    '''        let relay_server = check_port(relay_server, RELAY_PORT);
+        let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
+        let mut conn = connect_tcp(
+            ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
+            CONNECT_TIMEOUT,
+        )
+        .await
+        .with_context(|| "Failed to connect to relay server")?;
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_request_relay(RequestRelay {
+            licence_key: key.to_owned(),
+            id: peer.to_owned(),
+            uuid,
+            conn_type: conn_type.into(),
+            ..Default::default()
+        });
+        conn.send(&msg_out).await?;
+        Ok(conn)''',
+    '''        let relay_server = check_port(relay_server, RELAY_PORT);
+        let mut relay_candidates = vec![relay_server.clone()];
+        if relay_server.eq_ignore_ascii_case("9951.sanacosoft.ir:9951") {
+            relay_candidates.push("37.255.254.139:9951".to_owned());
+        }
+        let mut last_error: Option<hbb_common::anyhow::Error> = None;
+        for endpoint in relay_candidates {
+            let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&endpoint));
+            let mut conn = match connect_tcp(
+                ipv4_to_ipv6(endpoint.clone(), ipv4 || use_ws_proxy),
+                CONNECT_TIMEOUT,
+            )
+            .await
+            {
+                Ok(conn) => conn,
+                Err(err) => {
+                    log::warn!("Relay endpoint {} failed: {}", endpoint, err);
+                    last_error = Some(err);
+                    continue;
+                }
+            };
+            let mut msg_out = RendezvousMessage::new();
+            msg_out.set_request_relay(RequestRelay {
+                licence_key: key.to_owned(),
+                id: peer.to_owned(),
+                uuid: uuid.clone(),
+                conn_type: conn_type.into(),
+                ..Default::default()
+            });
+            if let Err(err) = conn.send(&msg_out).await {
+                log::warn!("Relay request to {} failed: {}", endpoint, err);
+                last_error = Some(err);
+                continue;
+            }
+            log::info!("Connected to SanaDesk relay endpoint {}", endpoint);
+            return Ok(conn);
+        }
+        Err(last_error.unwrap_or_else(|| anyhow!("All SanaDesk relay endpoints failed")))''',
+)
+
+# The rendezvous request used to retry three times against exactly one endpoint.
+# On transport errors/timeout, rotate through the configured rendezvous list.
+patch_once(
+    client_rel,
+    '''        let mut ipv4 = true;
+
+        for i in 1..=3 {
+            // use different socket due to current hbbs implementation requiring different nat address for each attempt
+            let mut socket = connect_tcp(rendezvous_server, CONNECT_TIMEOUT)
+                .await
+                .with_context(|| "Failed to connect to rendezvous server")?;''',
+    '''        let mut ipv4 = true;
+        let mut rendezvous_candidates = vec![check_port(rendezvous_server, RENDEZVOUS_PORT)];
+        for configured in Config::get_rendezvous_servers() {
+            let endpoint = check_port(&configured, RENDEZVOUS_PORT);
+            if !rendezvous_candidates.contains(&endpoint) {
+                rendezvous_candidates.push(endpoint);
+            }
+        }
+        let mut last_transport_error: Option<String> = None;
+
+        for i in 1..=3 {
+            // Use a different socket on each attempt because hbbs expects a new NAT address.
+            let endpoint = &rendezvous_candidates[(i as usize - 1) % rendezvous_candidates.len()];
+            let mut socket = match connect_tcp(endpoint, CONNECT_TIMEOUT).await {
+                Ok(socket) => socket,
+                Err(err) => {
+                    last_transport_error = Some(format!("{}: {}", endpoint, err));
+                    continue;
+                }
+            };''',
+)
+patch_once(
+    client_rel,
+    '''            socket.send(&msg_out).await?;
+
+            if let Some(msg_in) =
+                crate::get_next_nonkeyexchange_msg(&mut socket, Some(CONNECT_TIMEOUT)).await
+            {
+                if let Some(rendezvous_message::Union::RelayResponse(rs)) = msg_in.union {
+                    if !rs.refuse_reason.is_empty() {
+                        bail!(rs.refuse_reason);
+                    }
+                    succeed = true;
+                    break;
+                }
+            }''',
+    '''            if let Err(err) = socket.send(&msg_out).await {
+                last_transport_error = Some(format!("{}: {}", endpoint, err));
+                continue;
+            }
+
+            if let Some(msg_in) =
+                crate::get_next_nonkeyexchange_msg(&mut socket, Some(CONNECT_TIMEOUT)).await
+            {
+                if let Some(rendezvous_message::Union::RelayResponse(rs)) = msg_in.union {
+                    if !rs.refuse_reason.is_empty() {
+                        // Authentication, peer-offline and policy refusals are not failover signals.
+                        bail!(rs.refuse_reason);
+                    }
+                    succeed = true;
+                    break;
+                }
+            } else {
+                last_transport_error = Some(format!("No relay response from {}", endpoint));
+            }''',
+)
+patch_once(
+    client_rel,
+    '''        if !succeed {
+            bail!("Timeout");
+        }
+        Self::create_relay(peer, uuid, relay_server, key, conn_type, ipv4).await''',
+    '''        if !succeed {
+            bail!(
+                "Rendezvous relay request failed on configured endpoints: {}",
+                last_transport_error.unwrap_or_else(|| "Timeout".to_owned())
+            );
+        }
+        Self::create_relay(peer, uuid, relay_server, key, conn_type, ipv4).await''',
+)
+
+# If the initial rendezvous TCP connection fails over to the IP backup, restart
+# the parallel UDP NAT probe on that same selected endpoint. This avoids
+# advertising UDP punch data from a different/unreachable rendezvous hostname.
+patch_once(
+    client_rel,
+    "        stop_udp_tx: Option<oneshot::Sender<()>>,\n",
+    "        mut stop_udp_tx: Option<oneshot::Sender<()>>,\n",
+)
+patch_once(
+    client_rel,
+    "        let udp_nat_wait_from = Instant::now();",
+    "        let mut udp_nat_wait_from = Instant::now();",
+)
+patch_once(
+    client_rel,
+    '''        let mut webrtc_offerer = webrtc_offerer.map(OffererGuard::new);
+        let mut start = Instant::now();
+        let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;''',
+    '''        let mut webrtc_offerer = webrtc_offerer.map(OffererGuard::new);
+        let requested_rendezvous_server = rendezvous_server.clone();
+        let mut start = Instant::now();
+        let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;''',
+)
+patch_once(
+    client_rel,
+    '''            crate::refresh_rendezvous_server();
+        } else if !contained {
+            crate::refresh_rendezvous_server();
+        }
+        log::info!("rendezvous server: {}", rendezvous_server);''',
+    '''            crate::refresh_rendezvous_server();
+        } else if !contained {
+            crate::refresh_rendezvous_server();
+        }
+        if socket.is_ok()
+            && rendezvous_server != requested_rendezvous_server
+            && crate::get_udp_punch_enabled()
+            && !interface.is_force_relay()
+        {
+            if let Some(old_task) = stop_udp_tx.take() {
+                let _ = old_task.send(());
+            }
+            match new_direct_udp_for_unverified(&rendezvous_server).await {
+                Ok((udp_socket, addr)) => {
+                    let udp_port = Arc::new(Mutex::new(0));
+                    let udp_port_task = udp_port.clone();
+                    let socket_task = udp_socket.clone();
+                    let (new_stop_tx, new_stop_rx) = oneshot::channel::<()>();
+                    tokio::spawn(async move {
+                        allow_err!(test_udp_uat(socket_task, addr, udp_port_task, new_stop_rx).await);
+                    });
+                    udp = (Some(udp_socket), Some(udp_port));
+                    stop_udp_tx = Some(new_stop_tx);
+                    udp_nat_wait_from = Instant::now();
+                }
+                Err(err) => {
+                    log::warn!(
+                        "UDP NAT probe could not follow the selected rendezvous backup {}: {}",
+                        rendezvous_server,
+                        err
+                    );
+                    udp = (None, None);
+                    stop_udp_tx = None;
+                }
+            }
+        }
+        log::info!("rendezvous server: {}", rendezvous_server);''',
+)
+
+# WebSocket services are on distinct SanaDesk subdomains. Map the TCP service
+# hostname to its matching TLS WebSocket hostname, retaining IP:port fallback.
+ws_rel = "libs/hbb_common/src/websocket.rs"
+patch_once(
+    ws_rel,
+    '''    let (address, is_domain) = if crate::is_ip_str(endpoint) {
+        (format!("{}:{}", endpoint_host, dst_port), false)
+    } else {
+        let domain_path = if relay { "/ws/relay" } else { "/ws/id" };
+        let port = websocket_port(&endpoint_host, &relay_server)
+            .map(|port| format!(":{}", port))
+            .unwrap_or_default();
+        (format!("{}{}{}", endpoint_host, port, domain_path), true)
+    };
+    let protocol = if is_domain {
+        let api_server = Config::get_option("api-server");
+        if api_server.starts_with("https") {
+            "wss"
+        } else {
+            "ws"
+        }
+    } else {
+        "ws"
+    };''',
+    '''    let (address, is_domain, sanadesk_tls_endpoint) = if crate::is_ip_str(endpoint) {
+        (format!("{}:{}", endpoint_host, dst_port), false, false)
+    } else {
+        let (ws_host, domain_path, sanadesk_tls_endpoint) =
+            if endpoint_host.eq_ignore_ascii_case("9950.sanacosoft.ir")
+                || endpoint_host.eq_ignore_ascii_case("9949.sanacosoft.ir")
+            {
+                ("9952.sanacosoft.ir", "/ws/id", true)
+            } else if endpoint_host.eq_ignore_ascii_case("9951.sanacosoft.ir") {
+                ("9953.sanacosoft.ir", "/ws/relay", true)
+            } else {
+                (
+                    endpoint_host.as_str(),
+                    if relay { "/ws/relay" } else { "/ws/id" },
+                    false,
+                )
+            };
+        // SanaDesk's service-specific TLS hostnames terminate on the standard
+        // HTTPS port. The IP backup uses the native WebSocket listener port.
+        let port = if sanadesk_tls_endpoint {
+            String::new()
+        } else {
+            websocket_port(&endpoint_host, &relay_server)
+                .map(|port| format!(":{}", port))
+                .unwrap_or_default()
+        };
+        (
+            format!("{}{}{}", ws_host, port, domain_path),
+            true,
+            sanadesk_tls_endpoint,
+        )
+    };
+    let protocol = if sanadesk_tls_endpoint {
+        "wss"
+    } else if is_domain {
+        let api_server = Config::get_option("api-server");
+        if api_server.starts_with("https") {
+            "wss"
+        } else {
+            "ws"
+        }
+    } else {
+        "ws"
+    };''',
+)
+
+# Static contracts: fail before Cargo if one route or failover hook is absent.
+mediator = (root / mediator_rel).read_text(encoding="utf-8")
+common = (root / common_rel).read_text(encoding="utf-8")
+client = (root / client_rel).read_text(encoding="utf-8")
+websocket = (root / ws_rel).read_text(encoding="utf-8")
+checks = (
+    (mediator, "Trying SanaDesk rendezvous endpoint in configured priority order", "sequential primary-first mediator loop missing"),
+    (mediator, "MAX_ENDPOINT_FAILS: i64 = 8", "UDP no-response failover threshold missing"),
+    (mediator, "did not answer {} consecutive UDP registrations", "UDP outage does not trigger endpoint failover"),
+    (common, "9949.sanacosoft.ir:9949", "NAT TCP service-specific hostname missing"),
+    (common, "endpoint_pairs", "NAT TCP probes do not walk primary/backup endpoint pairs"),
+    (common, "NAT TCP probe to {} failed", "NAT TCP fallback error path missing"),
+    (client, "Relay endpoint {} failed", "relay connection does not have fallback"),
+    (client, "rendezvous_candidates", "relay request does not retry rendezvous endpoints"),
+    (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
+    (websocket, "9952.sanacosoft.ir", "WebSocket ID service hostname mapping missing"),
+    (websocket, "9953.sanacosoft.ir", "WebSocket relay service hostname mapping missing"),
+    (websocket, "sanadesk_tls_endpoint", "service-specific TLS WebSocket scheme is not enforced"),
+)
+missing = [message for source, needle, message in checks if needle not in source]
+if missing:
+    raise SystemExit("ERROR: SanaDesk endpoint failover validation failed: " + "; ".join(missing))
+
+# Keep the patch version pinned to the reviewed client and submodule revisions.
+print("SUCCESS: SanaDesk domain-first/IP-backup endpoint patch validated.")
+print(" - Rendezvous TCP/UDP uses the primary domain and then the configured IP backup.")
+print(" - UDP silence triggers sequential failover rather than a permanently-open dead socket.")
+print(" - NAT TCP uses 9949.sanacosoft.ir:9949, with 9950 service kept separate.")
+print(" - Relay requests and relay TCP connections try the IP backup after transport failures.")
+print(" - WebSocket ID/Relay use their dedicated TLS hostnames; IP fallback uses ports 9952/9953.")
+print(" - Peer/authentication refusals and custom peer relay destinations are not redirected.")
