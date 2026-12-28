@@ -11,7 +11,7 @@ if len(sys.argv) != 2:
     raise SystemExit("Usage: python apply_sanadesk_defaults.py <source-directory>")
 root = Path(sys.argv[1]).resolve()
 
-server_host = os.environ.get("SANADESK_SERVER_IP", "sanadesk.sanacosoft.com").strip()
+server_host = os.environ.get("SANADESK_SERVER_IP", "sanadesk.sanacosoft.ir").strip()
 if not server_host or len(server_host) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", server_host):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP: {server_host!r}")
 server_endpoint = f"{server_host}:9950"
