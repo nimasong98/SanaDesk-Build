@@ -487,11 +487,11 @@ patch_once(
     common_rel,
     """        .open(&path)
         .with_context(|| format!("Failed to open {}", path.display()))?;
-    writeln!(file, "{}")?;""",
+    writeln!(file, "{epoch}")?;""",
     """        .open(&path)
         .with_context(|| format!("Failed to open {}", path.display()))?;
     set_windows_private_key_permissions(&path)?;
-    writeln!(file, "{}")?;""",
+    writeln!(file, "{epoch}")?;""",
 )
 patch_once(
     common_rel,
