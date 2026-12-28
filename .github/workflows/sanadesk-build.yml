@@ -14,6 +14,7 @@ on:
       - branding/sanadesk-full-branding
     paths:
       - 'scripts/apply_sanadesk_defaults.py'
+      - 'scripts/apply_sanadesk_failover.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
       - 'scripts/apply_sanadesk_key_rotation.py'
       - 'scripts/apply_sanadesk_branding.py'
@@ -184,6 +185,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python scripts\apply_sanadesk_defaults.py source
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk source defaults patch failed' }
+          python scripts\apply_sanadesk_failover.py source
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk domain-first endpoint failover patch failed' }
 
       - name: Apply SanaDesk branding, UI lock and supplied icons
         shell: pwsh
@@ -198,7 +201,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m py_compile scripts\apply_sanadesk_server_assigned_ids.py scripts\apply_sanadesk_key_rotation.py
+          python -m py_compile scripts\apply_sanadesk_server_assigned_ids.py scripts\apply_sanadesk_key_rotation.py scripts\apply_sanadesk_failover.py
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID or key-rotation patch script has a Python syntax error' }
           python scripts\apply_sanadesk_server_assigned_ids.py source
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID client patch failed' }
