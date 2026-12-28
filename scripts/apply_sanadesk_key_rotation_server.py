@@ -555,7 +555,12 @@ startup_block = r"""        if !Path::new("id_ed25519").is_file() {
                 "SanaDesk root private key id_ed25519 is missing. Restore the existing key pair; the pinned root key is never regenerated."
             );
         }
-        let (key, sk) = Self::get_server_sk(key)?;
+        if !key.is_empty() && key != "-" && key != "_" {
+            bail!(
+                "SanaDesk ID Server does not accept a root-key override from .env or command line. The pinned root must be loaded from id_ed25519."
+            );
+        }
+        let (key, sk) = Self::get_server_sk("-")?;
         if key != SANADESK_ROOT_PUBLIC_KEY {
             bail!(
                 "SanaDesk root-key mismatch. Expected the public key pinned in the clients; refusing to start with a different server identity."
@@ -782,6 +787,7 @@ checks = (
     (common, "S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
     (common, "set_windows_private_key_permissions(&path)?;", "Windows key/epoch file ACL application is missing"),
     (rv, "SanaDesk root-key mismatch", "server root-key startup check missing"),
+    (rv, "does not accept a root-key override", "root-key command-line/.env override is not disabled"),
     (rv, "active_key: Arc<RwLock<SanaDeskActiveKey>>", "shared active-key state missing"),
     (rv, "server_key_certificate: MessageField::from_option(Some(self.current_server_key_certificate().await))", "registration certificate is missing"),
     (rv, "self.get_signed_peer_identity(&rr.version", "RelayResponse is not dual-signed"),
