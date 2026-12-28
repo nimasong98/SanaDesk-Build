@@ -494,6 +494,171 @@ patch_once(
         log::info!("rendezvous server: {}", rendezvous_server);''',
 )
 
+
+# UDP NAT is an independent service path. Probe the primary domain first and,
+# after a short grace, the fixed IP backup from the same socket. The returned
+# mapping always belongs to the socket later used for UDP punching.
+patch_once(
+    client_rel,
+    '''            if let Ok((socket, addr)) = new_direct_udp_for_unverified(&rendezvous_server).await {
+                let udp_port = Arc::new(Mutex::new(0));
+                let up_cloned = udp_port.clone();
+                let socket_cloned = socket.clone();
+                let func = async move {
+                    allow_err!(test_udp_uat(socket_cloned, addr, up_cloned, stop_udp_rx).await);
+                };
+                tokio::spawn(func);
+                (Some(socket), Some(udp_port))''',
+    '''            if let Ok((socket, addr)) = new_direct_udp_for_unverified(&rendezvous_server).await {
+                let udp_port = Arc::new(Mutex::new(0));
+                let up_cloned = udp_port.clone();
+                let socket_cloned = socket.clone();
+                let mut server_addrs = vec![addr];
+                if rendezvous_server.eq_ignore_ascii_case("9950.sanacosoft.ir:9950")
+                    && socket.local_addr().map(|local| local.is_ipv4()).unwrap_or(false)
+                {
+                    server_addrs.push(SocketAddr::from(([37, 255, 254, 139], 9950)));
+                }
+                let func = async move {
+                    allow_err!(test_udp_uat(socket_cloned, server_addrs, up_cloned, stop_udp_rx).await);
+                };
+                tokio::spawn(func);
+                (Some(socket), Some(udp_port))''',
+)
+patch_once(
+    client_rel,
+    '''                    tokio::spawn(async move {
+                        allow_err!(test_udp_uat(socket_task, addr, udp_port_task, new_stop_rx).await);
+                    });''',
+    '''                    tokio::spawn(async move {
+                        allow_err!(test_udp_uat(socket_task, vec![addr], udp_port_task, new_stop_rx).await);
+                    });''',
+)
+patch_once(
+    client_rel,
+    '''async fn test_udp_uat(
+    udp_socket: Arc<UdpSocket>,
+    server_addr: SocketAddr,
+    udp_port: Arc<Mutex<u16>>,
+    mut stop_udp_rx: oneshot::Receiver<()>,
+) -> ResultType<()> {''',
+    '''async fn test_udp_uat(
+    udp_socket: Arc<UdpSocket>,
+    server_addrs: Vec<SocketAddr>,
+    udp_port: Arc<Mutex<u16>>,
+    mut stop_udp_rx: oneshot::Receiver<()>,
+) -> ResultType<()> {''',
+)
+patch_once(
+    client_rel,
+    '''    // Send initial burst to improve reliability
+    let data = msg_out.write_to_bytes()?;
+    for _ in 0..2 {
+        if let Err(e) = udp_socket.send_to(&data, server_addr).await {
+            log::warn!("Failed to send initial UDP NAT test packet: {}", e);
+        } else {
+            packets_sent += 1;
+        }
+    }
+    let mut last_send_time = Instant::now();
+    let mut buf = [0u8; 1500];''',
+    '''    // The primary domain gets the first burst. The backup is added only
+    // after a short primary-only interval; both use this same bound socket.
+    let Some(primary_addr) = server_addrs.first().copied() else {
+        return Err(anyhow!("UDP NAT test has no rendezvous endpoint"));
+    };
+    let mut backup_started = server_addrs.len() <= 1;
+    let data = msg_out.write_to_bytes()?;
+    for _ in 0..2 {
+        if let Err(e) = udp_socket.send_to(&data, primary_addr).await {
+            log::warn!("Failed to send initial UDP NAT test packet to {}: {}", primary_addr, e);
+        } else {
+            packets_sent += 1;
+        }
+    }
+    let mut last_send_time = Instant::now();
+    let mut buf = [0u8; 1500];''',
+)
+patch_once(
+    client_rel,
+    '''                    if elapsed >= retry_interval {
+                        // Send single packet (not double) to reduce network load
+                        if let Err(e) = udp_socket.send_to(&data, server_addr).await {
+                            log::warn!("Failed to send UDP NAT test retry packet: {}", e);
+                        } else {
+                            packets_sent += 1;
+                        }
+
+                        // Exponentially increase interval to reduce network pressure
+                        retry_interval = std::cmp::min(
+                            Duration::from_millis((retry_interval.as_millis() as f64 * 1.5) as u64),
+                            MAX_INTERVAL
+                        );
+                        last_send_time = Instant::now();
+                    }''',
+    '''                    if elapsed >= retry_interval {
+                        if !backup_started && start.elapsed() >= Duration::from_millis(60) {
+                            backup_started = true;
+                            log::info!("SanaDesk primary UDP endpoint {} has not answered; probing IP backup {}", primary_addr, server_addrs[1]);
+                        }
+                        // Preserve primary-first ordering, then retry both destinations
+                        // after the IP backup has been activated.
+                        let targets = if backup_started {
+                            server_addrs.as_slice()
+                        } else {
+                            &server_addrs[..1]
+                        };
+                        for server_addr in targets {
+                            if let Err(e) = udp_socket.send_to(&data, *server_addr).await {
+                                log::warn!("Failed to send UDP NAT test retry packet to {}: {}", server_addr, e);
+                            } else {
+                                packets_sent += 1;
+                            }
+                        }
+
+                        retry_interval = std::cmp::min(
+                            Duration::from_millis((retry_interval.as_millis() as f64 * 1.5) as u64),
+                            MAX_INTERVAL
+                        );
+                        last_send_time = Instant::now();
+                    }''',
+)
+patch_once(
+    client_rel,
+    '''            res = udp_socket.recv(&mut buf[..]) => {
+                match res {
+                    Ok(n) => {
+                        match RendezvousMessage::parse_from_bytes(&buf[0..n]) {
+                            Ok(msg_in) => {
+                                if let Some(rendezvous_message::Union::TestNatResponse(response)) = msg_in.union {
+                                    *udp_port.lock().unwrap() = response.port as u16;
+                                    break;
+                                }
+                            }''',
+    '''            res = udp_socket.recv_from(&mut buf[..]) => {
+                match res {
+                    Ok((n, source_addr)) => {
+                        if !server_addrs.contains(&source_addr) {
+                            log::debug!("Ignoring UDP NAT response from unexpected endpoint {}", source_addr);
+                            continue;
+                        }
+                        match RendezvousMessage::parse_from_bytes(&buf[0..n]) {
+                            Ok(msg_in) => {
+                                if let Some(rendezvous_message::Union::TestNatResponse(response)) = msg_in.union {
+                                    *udp_port.lock().unwrap() = response.port as u16;
+                                    log::debug!("UDP NAT mapping confirmed by {}", source_addr);
+                                    break;
+                                }
+                            }''',
+)
+patch_once(
+    client_rel,
+    '''        server_addr,
+        start.elapsed(),''',
+    '''        server_addrs,
+        start.elapsed(),''',
+)
+
 # WebSocket services are on distinct SanaDesk subdomains. Map the TCP service
 # hostname to its matching TLS WebSocket hostname, retaining IP:port fallback.
 ws_rel = "libs/hbb_common/src/websocket.rs"
@@ -580,6 +745,8 @@ checks = (
     (client, "Relay endpoint {} failed", "relay connection does not have fallback"),
     (client, "rendezvous_candidates", "relay request does not retry rendezvous endpoints"),
     (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
+    (client, "probing IP backup", "UDP NAT probe does not independently test the IP backup"),
+    (client, "recv_from(&mut buf[..])", "UDP NAT responses are not associated with their actual remote endpoint"),
     (websocket, "9952.sanacosoft.ir", "WebSocket ID service hostname mapping missing"),
     (websocket, "9953.sanacosoft.ir", "WebSocket relay service hostname mapping missing"),
     (websocket, "sanadesk_tls_endpoint", "service-specific TLS WebSocket scheme is not enforced"),
