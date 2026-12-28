@@ -202,7 +202,7 @@ fn sign_sanadesk_key_certificate(
     expires_at: u64,
     public_key: &[u8],
 ) -> ServerKeyCertificate {{
-    let mut payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
+    let mut payload = b"SanaDesk-ID-Key-Certificate-v1\0".to_vec();
     payload.extend_from_slice(&epoch.to_le_bytes());
     payload.extend_from_slice(&issued_at.to_le_bytes());
     payload.extend_from_slice(&expires_at.to_le_bytes());
@@ -601,7 +601,7 @@ mod sanadesk_key_rotation_tests {
             1_700_000_000 + SANADESK_CERT_VALIDITY_SECS,
             &active_public.0,
         );
-        let mut certificate_payload = b"SanaDesk-ID-Key-Certificate-v1\\0".to_vec();
+        let mut certificate_payload = b"SanaDesk-ID-Key-Certificate-v1\0".to_vec();
         certificate_payload.extend_from_slice(&certificate.epoch.to_le_bytes());
         certificate_payload.extend_from_slice(&certificate.issued_at.to_le_bytes());
         certificate_payload.extend_from_slice(&certificate.expires_at.to_le_bytes());
