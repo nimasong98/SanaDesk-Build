@@ -14,6 +14,7 @@ host = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
 if not host or len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP: {host!r}")
 endpoint = f"{host}:9950"
+primary_endpoint = "9950.sanacosoft.ir:9950"
 public_key = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
 config_path = root / "libs/hbb_common/src/config.rs"
 if not config_path.is_file():
@@ -23,7 +24,7 @@ data = config_path.read_text(encoding="utf-8")
 changes = (
     (
         'pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];',
-        f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{endpoint}"];',
+        f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{primary_endpoint}", "{endpoint}"];',
     ),
     (
         'pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";',
@@ -46,6 +47,7 @@ for old, new in changes:
 config_path.write_text(data, encoding="utf-8", newline="")
 
 for required in (
+    f'"{primary_endpoint}"',
     f'"{endpoint}"',
     f'"{public_key}"',
     "RENDEZVOUS_PORT: i32 = 9950",
@@ -263,5 +265,5 @@ if not database_path.is_file():
 database_path.write_text(database_source, encoding="utf-8", newline="")
 print("PATCHED: removed SQLx proc macros; server database uses runtime queries.")
 
-print(f"SUCCESS: SanaDesk server defaults verified for {endpoint}; relay port=9951.")
+print(f"SUCCESS: SanaDesk server endpoints verified; primary ID={primary_endpoint}, backup ID={endpoint}; relay port=9951.")
 print("No private key was copied, regenerated, or embedded.")
