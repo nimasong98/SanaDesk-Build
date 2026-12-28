@@ -27,19 +27,21 @@ def patch_once(rel: str, old: str, new: str) -> None:
 proto_rel = "libs/hbb_common/protos/rendezvous.proto"
 patch_once(
     proto_rel,
-    "  string id = 3;\n}",
-    """  string id = 3;
+    """  int32 keep_alive = 2;
+  string id = 3;
+}""",
+    """  int32 keep_alive = 2;
+  string id = 3;
   ServerKeyCertificate server_key_certificate = 4;
 }""",
 )
 patch_once(
     proto_rel,
-    """  int32 keep_alive = 2;
+    """  ServerKeyCertificate server_key_certificate = 4;
 }
 
 message PunchHoleResponse {""",
-    """  int32 keep_alive = 2;
-  ServerKeyCertificate server_key_certificate = 4;
+    """  ServerKeyCertificate server_key_certificate = 4;
 }
 
 message ServerKeyCertificate {
