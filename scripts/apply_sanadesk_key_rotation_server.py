@@ -407,22 +407,32 @@ fn set_windows_private_key_permissions(path: &Path) -> ResultType<()> {
         .map(PathBuf::from)
         .map(|root| root.join("System32").join("icacls.exe"))
         .unwrap_or_else(|| PathBuf::from("icacls.exe"));
-    let output = Command::new(executable)
-        .arg(path)
-        .args([
-            "/inheritance:r",
-            "/grant:r",
-            "*S-1-5-18:F",
-            "*S-1-5-32-544:F",
-        ])
-        .output()
-        .context("Failed to execute icacls.exe to protect SanaDesk private key")?;
-    hbb_common::anyhow::ensure!(
-        output.status.success(),
-        "icacls failed to protect {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let apply_acl = |arguments: &[&str]| -> ResultType<()> {
+        let output = Command::new(&executable)
+            .arg(path)
+            .args(arguments)
+            .output()
+            .context("Failed to execute icacls.exe to protect SanaDesk private key")?;
+        hbb_common::anyhow::ensure!(
+            output.status.success(),
+            "icacls {:?} failed for {}: {}",
+            arguments,
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    };
+
+    // Reset first so explicit ACEs from an old owner cannot survive. Then set
+    // SYSTEM as owner, disable inherited ACLs and grant only SYSTEM/Admins.
+    apply_acl(&["/reset"])?;
+    apply_acl(&["/setowner", "*S-1-5-18"])?;
+    apply_acl(&[
+        "/inheritance:r",
+        "/grant:r",
+        "*S-1-5-18:F",
+        "*S-1-5-32-544:F",
+    ])?;
     Ok(())
 }
 
@@ -879,6 +889,8 @@ checks = (
     (common, "fn set_windows_private_key_permissions", "Windows private-key ACL hardening is missing"),
     (common, "S-1-5-18:F", "Windows SYSTEM ACL grant is missing"),
     (common, "S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
+    (common, "apply_acl(&[\"/reset\"])?;", "existing explicit Windows ACL entries are not reset"),
+    (common, "apply_acl(&[\"/setowner\", \"*S-1-5-18\"])?;", "Windows private-key owner is not SYSTEM"),
     (common, "set_windows_private_key_permissions(&path)?;", "Windows key/epoch file ACL application is missing"),
     (rv, "SanaDesk root-key mismatch", "server root-key startup check missing"),
     (rv, "does not accept a root-key override", "root-key command-line/.env override is not disabled"),
