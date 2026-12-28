@@ -72,7 +72,7 @@ Logs
 Settings
   - View/change the Relay host; port 9951 is applied automatically.
   - Saving changes the SanaDesk-ID NSSM parameters and restarts ID when running.
-  - Display the current public key from id_ed25519.pub.
+  - Display the permanent root public key from id_ed25519.pub (the key pinned in clients). The separate operational signing key is distributed automatically and is not manually copied into clients.
   - Edit the root .env configuration and restart running server services after save.
   - The private key is never displayed or regenerated.
 
