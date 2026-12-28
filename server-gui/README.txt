@@ -17,8 +17,8 @@ Restore the original key pair from a secure backup; do not generate a new root
 key for an existing client population.
 
 On first startup with a valid root pair, the server creates a separate
-operational signing key (id_ed25519.active.1) and a signed key-generation
-ledger (id_ed25519.active.epoch). These files persist across restarts and
+operational signing key (id_ed25519.active.1) and an append-only key-generation
+ledger (id_ed25519.active.epoch), both protected by restrictive Windows ACLs. These files persist across restarts and
 upgrades. The operational key rotates automatically every 365 days; the
 certificate is signed by the unchanged root key and is distributed inside
 ordinary ID-server responses. No external URL, HTTP API, or key-distribution
