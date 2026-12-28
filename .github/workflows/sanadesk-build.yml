@@ -14,6 +14,7 @@ on:
       - branding/sanadesk-full-branding
     paths:
       - 'scripts/apply_sanadesk_defaults.py'
+      - 'scripts/apply_sanadesk_server_assigned_ids.py'
       - 'scripts/apply_sanadesk_branding.py'
       - 'branding-assets/**'
       - 'packaging/SanaDesk-x64.iss'
@@ -190,6 +191,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Pillow install failed' }
           python scripts\apply_sanadesk_branding.py source
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk branding patch failed' }
+
+      - name: Apply server-assigned device ID protocol to SanaDesk client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m py_compile scripts\apply_sanadesk_server_assigned_ids.py
+          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID patch script has a Python syntax error' }
+          python scripts\apply_sanadesk_server_assigned_ids.py source
+          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID client patch failed' }
 
       - name: Install LLVM 15.0.6
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
