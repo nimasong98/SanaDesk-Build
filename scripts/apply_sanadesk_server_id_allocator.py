@@ -201,16 +201,72 @@ mod tests {''',
         Err(anyhow::anyhow!("could not allocate a unique SanaDesk device ID after 128 attempts"))
     }
 
-    /// Records IDs registered by older clients as well, so future upgrades can
-    /// recover their current IDs using the same stable device identity.
+    /// Records an ID only when it is not already owned by another device
+    /// and does not contradict the immutable UUID/public-key assignment.
     pub async fn remember_device_id(&self, uuid: &[u8], pk: &[u8], id: &str) -> ResultType<()> {
+        if uuid.is_empty() || pk.is_empty() || id.is_empty() {
+            return Err(anyhow::anyhow!("device UUID, public key and assigned ID are required"));
+        }
+        let mut connection = self.pool.get().await?;
+
+        if let Some(row) = sqlx::query(
+            "select id from sanadesk_device_ids where uuid = ? and pk = ?",
+        )
+        .bind(uuid)
+        .bind(pk)
+        .fetch_optional(connection.deref_mut())
+        .await?
+        {
+            let existing = row.try_get::<String, _>("id")?;
+            if existing != id {
+                return Err(anyhow::anyhow!(
+                    "SanaDesk device identity already owns ID {}, refusing conflicting ID {}",
+                    existing,
+                    id
+                ));
+            }
+            return Ok(());
+        }
+
+        if let Some(row) = sqlx::query(
+            "select uuid, pk from sanadesk_device_ids where id = ?",
+        )
+        .bind(id)
+        .fetch_optional(connection.deref_mut())
+        .await?
+        {
+            let owner_uuid = row.try_get::<Vec<u8>, _>("uuid")?;
+            let owner_pk = row.try_get::<Vec<u8>, _>("pk")?;
+            if owner_uuid.as_slice() != uuid || owner_pk.as_slice() != pk {
+                return Err(anyhow::anyhow!(
+                    "SanaDesk ID {} is already mapped to a different device identity",
+                    id
+                ));
+            }
+        }
+
+        if let Some(row) = sqlx::query("select uuid, pk from peer where id = ?")
+            .bind(id)
+            .fetch_optional(connection.deref_mut())
+            .await?
+        {
+            let owner_uuid = row.try_get::<Vec<u8>, _>("uuid")?;
+            let owner_pk = row.try_get::<Vec<u8>, _>("pk")?;
+            if owner_uuid.as_slice() != uuid || owner_pk.as_slice() != pk {
+                return Err(anyhow::anyhow!(
+                    "SanaDesk ID {} is already used by a different peer row",
+                    id
+                ));
+            }
+        }
+
         sqlx::query(
-            "insert or ignore into sanadesk_device_ids(uuid, pk, id) values(?, ?, ?)",
+            "insert into sanadesk_device_ids(uuid, pk, id) values(?, ?, ?)",
         )
         .bind(uuid)
         .bind(pk)
         .bind(id)
-        .execute(self.pool.get().await?.deref_mut())
+        .execute(connection.deref_mut())
         .await?;
         Ok(())
     }
@@ -232,6 +288,12 @@ patch_once(
         assert_ne!(id_a, id_b, "different device identities must not share an ID");
         assert_eq!(id_a.len(), 10, "new server-assigned IDs must be ten digits");
         assert!(id_a.bytes().all(|c| c.is_ascii_digit()));
+        assert!(
+            db.remember_device_id(b"sanadesk-test-device-b", b"sanadesk-test-pk-b", &id_a)
+                .await
+                .is_err(),
+            "a different device must not be able to claim an existing ID"
+        );
         let mut jobs = vec![];''',
 )
 
@@ -247,17 +309,22 @@ registration_helper = r'''    /// Authenticates a device and returns the stable 
             return (register_pk_response::Result::SERVER_ERROR, String::new());
         }
 
-        let id = if rk.id.is_empty() {
-            match self.pm.db.get_or_assign_id(&rk.uuid, &rk.pk).await {
-                Ok(id) => id,
-                Err(err) => {
-                    log::error!("Failed to assign SanaDesk device ID: {}", err);
-                    return (register_pk_response::Result::SERVER_ERROR, String::new());
-                }
+        // The server database is authoritative. Existing IDs are recovered from
+        // the UUID/public-key mapping; client-supplied values never override it.
+        let id = match self.pm.db.get_or_assign_id(&rk.uuid, &rk.pk).await {
+            Ok(id) => id,
+            Err(err) => {
+                log::error!("Failed to assign SanaDesk device ID: {}", err);
+                return (register_pk_response::Result::SERVER_ERROR, String::new());
             }
-        } else {
-            rk.id.clone()
         };
+        if !rk.id.is_empty() && rk.id != id {
+            log::warn!(
+                "Ignoring client-supplied ID {} for device identity; server assignment is {}",
+                rk.id,
+                id
+            );
+        }
 
         let ip = addr.ip().to_string();
         if id.len() < 6 || id.len() > MAX_PEER_ID_LEN {
@@ -441,7 +508,10 @@ checks = (
     (db, "pub async fn remember_device_id", "legacy client ID mapping persistence is absent"),
     (db, "assert_eq!(id_a, id_a_retry", "ID persistence test is absent"),
     (rv, "async fn register_pk(", "shared server registration handler is absent"),
-    (rv, "self.pm.db.get_or_assign_id(&rk.uuid, &rk.pk)", "empty-ID allocation is not wired"),
+    (rv, "self.pm.db.get_or_assign_id(&rk.uuid, &rk.pk)", "server-issued ID lookup/allocation is not wired"),
+    (rv, "rk.id != id", "client-supplied IDs can override the server-assigned identity"),
+    (db, "already owns ID", "conflicting device-to-ID mappings are not rejected"),
+    (db, "already mapped to a different device identity", "duplicate ID ownership is not rejected"),
     (rv, "Some(rendezvous_message::Union::RegisterPk(rk)) =>", "TCP RegisterPk support is absent"),
     (rv, "id,\n                        ..Default::default()", "server response does not return the assigned ID"),
     (rv, "if bytes.is_empty() {\n            return true;", "TCP/WebSocket heartbeat handling is absent"),
