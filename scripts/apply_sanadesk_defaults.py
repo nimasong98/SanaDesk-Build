@@ -54,6 +54,31 @@ patch(
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());',
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("SanaDesk".to_owned());',
 )
+
+# SanaDesk uses one pinned self-hosted server identity. Ignore stale keys left in
+# upgraded RustDesk profiles or executable metadata, which otherwise override
+# RS_PUB_KEY and make the rendezvous server reject connections with LICENSE_MISMATCH.
+common_path = root / "src/common.rs"
+if not common_path.is_file():
+    raise SystemExit(f"ERROR: required client key resolver not found: {common_path}")
+common_text = common_path.read_text(encoding="utf-8")
+new_get_key = """/// SanaDesk is pinned to one self-hosted rendezvous identity. Ignore stale
+/// RustDesk/custom keys from upgraded profiles or executable metadata.
+pub async fn get_key(_sync: bool) -> String {
+    config::RS_PUB_KEY.to_owned()
+}
+"""
+common_text, replacements = re.subn(
+    r"pub async fn get_key\(sync: bool\) -> String \{.*?\n\}\n(?=\s*pub fn pk_to_fingerprint)",
+    new_get_key + "\n",
+    common_text,
+    count=1,
+    flags=re.S,
+)
+if replacements != 1:
+    raise SystemExit(f"ERROR: expected one get_key resolver in src/common.rs, found {replacements}")
+common_path.write_text(common_text, encoding="utf-8", newline="")
+print("PATCHED: src/common.rs (force the pinned SanaDesk public key)")
 # Windows resource metadata is handled by the branding phase.
 for rel, old, new in (
     ("Cargo.toml", 'ProductName = "RustDesk"', 'ProductName = "SanaDesk"'),
@@ -91,4 +116,10 @@ missing = [item for item in required if item not in config]
 if missing:
     raise SystemExit("ERROR: SanaDesk post-patch validation failed: " + "; ".join(missing))
 print(f"SUCCESS: SanaDesk defaults verified; test server={server_endpoint}, relay port=9951.")
-print("The public key is embedded in the client defaults; the private server key is never copied.")
+common = (root / "src/common.rs").read_text(encoding="utf-8")
+start = common.find("pub async fn get_key")
+end = common.find("pub fn pk_to_fingerprint", start)
+if start < 0 or end < 0 or "config::RS_PUB_KEY.to_owned()" not in common[start:end] or 'Config::get_option("key")' in common[start:end]:
+    raise SystemExit("ERROR: stale custom key override remains reachable in SanaDesk")
+
+print("The public key is embedded in the client defaults; stale local keys are ignored and the private server key is never copied.")
