@@ -952,6 +952,8 @@ checks = (
     (client, "Refusing to downgrade relay WebSocket TLS", "relay TLS/key verification can silently downgrade to IP transport"),
     (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
     (client, "probing configured UDP backup", "UDP NAT probe does not independently test the configured backup"),
+    (client, "BACKUP_HOST", "client transport fallback must use SANADESK_SERVER_IP"),
+    (client, "parse::<std::net::Ipv4Addr>()", "UDP NAT IP fallback must derive from the configured backup host"),
     (client, "recv_from(&mut buf[..])", "UDP NAT responses are not associated with their actual remote endpoint"),
     (websocket, "9952.sanacosoft.ir", "WebSocket ID service hostname mapping missing"),
     (websocket, "9953.sanacosoft.ir", "WebSocket relay service hostname mapping missing"),
