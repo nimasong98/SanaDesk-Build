@@ -90,6 +90,8 @@ if "html.darktheme {" not in common_css:
     raise SystemExit("ERROR: Sciter dark-theme palette selector is missing")
 if "allow-darktheme" not in index_tis or "html_root.attributes.toggleClass(" not in index_tis:
     raise SystemExit("ERROR: Sciter Dark Theme option is not wired to the html root")
+if "const disable_change_id = true;" not in index_tis:
+    raise SystemExit("ERROR: SanaDesk manual Change ID menu must remain disabled in Sciter")
 for rel in ("res/icon.png", "res/icon.ico", "res/tray-icon.ico"):
     if not (ROOT / rel).is_file() or (ROOT / rel).stat().st_size < 256:
         raise SystemExit(f"ERROR: branded Windows/Sciter icon is missing or too small: {rel}")
