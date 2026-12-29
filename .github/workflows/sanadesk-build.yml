@@ -12,11 +12,13 @@ on:
     branches:
       - main
       - branding/sanadesk-full-branding
+      - feature/sanadesk-key-rotation-x64
     paths:
       - 'scripts/apply_sanadesk_defaults.py'
       - 'scripts/apply_sanadesk_failover.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
       - 'scripts/apply_sanadesk_branding.py'
+      - 'scripts/SanaDesk-OnlineUpdate-Draft.zip'
       - 'branding-assets/**'
       - 'packaging/SanaDesk-x64.iss'
       - '.github/workflows/sanadesk-build.yml'
@@ -204,6 +206,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID patch script has a Python syntax error' }
           python scripts\apply_sanadesk_server_assigned_ids.py source
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID client patch failed' }
+
+      - name: Apply signed SanaDesk online updater
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive -LiteralPath 'scripts\SanaDesk-OnlineUpdate-Draft.zip' -DestinationPath 'scripts' -Force
+          python -m py_compile scripts\apply_sanadesk_online_update.py scripts\sign_sanadesk_update.py
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk online updater scripts have a Python syntax error' }
+          python scripts\apply_sanadesk_online_update.py source
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk signed online updater patch failed' }
 
       - name: Install LLVM 15.0.6
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
@@ -406,8 +418,8 @@ jobs:
           $packer = 'target\release\rustdesk-portable-packer.exe'
           if (-not (Test-Path -LiteralPath $packer)) { throw "Portable packer not found: $packer" }
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\artifacts" | Out-Null
-          $portableExePath = "$env:GITHUB_WORKSPACE\artifacts\SanaDesk-1.5.5-x64-Portable.exe"
-          $portableZip = "$env:GITHUB_WORKSPACE\artifacts\SanaDesk-1.5.5-x64-Portable.zip"
+          $portableExePath = "$env:GITHUB_WORKSPACE\artifacts\SanaDesk-1.5.6-x64-Portable.exe"
+          $portableZip = "$env:GITHUB_WORKSPACE\artifacts\SanaDesk-1.5.6-x64-Portable.zip"
           Copy-Item $packer $portableExePath -Force
           Compress-Archive -Path 'rustdesk\*' -DestinationPath $portableZip -CompressionLevel Optimal -Force
 
@@ -455,16 +467,20 @@ jobs:
           }
           @(
             'Product: SanaDesk'
+            'Version: 1.5.6'
             'Installer: SanaDesk-Setup-x64.exe (install/uninstall wizard).'
-            'Portable executable: SanaDesk-1.5.5-x64-Portable.exe (self-extracting; no installation).'
+            'Portable executable: SanaDesk-1.5.6-x64-Portable.exe (self-extracting; no installation).'
             'Architecture: x64 / x86_64-pc-windows-msvc'
             "Server ID: ${env:SANADESK_SERVER_IP}:9950"
             'Relay port: 9951'
             'Public key: szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU='
           ) | Set-Content -LiteralPath "$env:GITHUB_WORKSPACE\artifacts\BUILD_INFO.txt" -Encoding utf8
-          Get-FileHash $setupPath -Algorithm SHA256 | Format-List | Out-File "$env:GITHUB_WORKSPACE\artifacts\SHA256.txt"
-          Get-FileHash $portableExePath -Algorithm SHA256 | Format-List | Out-File "$env:GITHUB_WORKSPACE\artifacts\SHA256.txt" -Append
-          Get-FileHash $portableZip -Algorithm SHA256 | Format-List | Out-File "$env:GITHUB_WORKSPACE\artifacts\SHA256.txt" -Append
+          $hashLines = @()
+          foreach ($file in @($setupPath, $portableExePath, $portableZip)) {
+            $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            $hashLines += "$digest  $([System.IO.Path]::GetFileName($file))"
+          }
+          $hashLines | Set-Content -LiteralPath "$env:GITHUB_WORKSPACE\artifacts\SHA256.txt" -Encoding ascii
       - name: Upload SanaDesk build artifacts
         uses: actions/upload-artifact@v4
         with:

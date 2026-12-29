@@ -1,5 +1,5 @@
 #define AppName "SanaDesk"
-#define AppVersion "1.5.5"
+#define AppVersion "1.5.6"
 #define AppPublisher "SanacoSoft"
 #define AppExeName "SanaDesk.exe"
 #define SourceDir "..\source\rustdesk"
