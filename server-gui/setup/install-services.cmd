@@ -21,6 +21,14 @@ if not "!ACTUAL_ROOT_KEY!"=="!EXPECTED_ROOT_KEY!" (
   pause
   exit /b 13
 )
+rem Verify the private key derives the pinned public key before touching services.
+"bin\SanaDesk-ID.exe" --sanadesk-key-check=verify
+if errorlevel 1 (
+  echo ERROR: SanaDesk root-key pair validation failed.
+  echo Existing service registrations have not been changed.
+  pause
+  exit /b 14
+)
 if not exist "logs" mkdir "logs"
 if not exist "service\nssm.exe" exit /b 10
 
