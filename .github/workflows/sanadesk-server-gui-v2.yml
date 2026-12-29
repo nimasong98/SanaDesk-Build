@@ -15,7 +15,6 @@ on:
     paths:
       - 'scripts/apply_sanadesk_server_defaults.py'
       - 'scripts/apply_sanadesk_server_id_allocator.py'
-      - 'scripts/apply_sanadesk_key_rotation_server.py'
       - 'scripts/apply_sanadesk_server_ui_branding.py'
       - 'scripts/patch_sanadesk_server_dashboard.py'
       - 'scripts/prepare_sanadesk_server_ui_icons.py'
@@ -76,7 +75,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m py_compile scripts\apply_sanadesk_server_ui_branding.py scripts\patch_sanadesk_server_dashboard.py scripts\prepare_sanadesk_server_ui_icons.py scripts\apply_sanadesk_server_id_allocator.py scripts\apply_sanadesk_key_rotation_server.py
+          python -m py_compile scripts\apply_sanadesk_server_ui_branding.py scripts\patch_sanadesk_server_dashboard.py scripts\prepare_sanadesk_server_ui_icons.py scripts\apply_sanadesk_server_id_allocator.py
           if ($LASTEXITCODE -ne 0) { throw 'A SanaDesk server UI patch script has a Python syntax error' }
 
       - name: Clone and verify pinned upstream server source
@@ -110,13 +109,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python scripts\apply_sanadesk_server_id_allocator.py server-source
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID allocator patch failed' }
-
-      - name: Apply root-certified automatic operational-key rotation
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python scripts\apply_sanadesk_key_rotation_server.py server-source
-          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk automatic server-key rotation patch failed' }
 
       - name: Rebrand original RustDesk Tauri server UI for SanaDesk
         shell: pwsh
