@@ -100,8 +100,8 @@ new_api_resolver = """fn get_api_server_(api: String, _custom: String) -> String
 }
 """
 common_text, api_replacements = re.subn(
-    r"fn get_api_server_\\(api: String, custom: String\\) -> String \\{.*?\\n\\}\\n",
-    new_api_resolver + "\\n",
+    r"fn get_api_server_\(api: String, custom: String\) -> String \{.*?\n\}\n",
+    new_api_resolver + "\n",
     common_text,
     count=1,
     flags=re.S,
@@ -126,7 +126,7 @@ api_end = common_text.find("pub fn is_public", api_start)
 api_body = common_text[api_start:api_end]
 if api_start < 0 or api_end < 0 or "admin.rustdesk.com" in api_body or "increase_port" in api_body:
     raise SystemExit("ERROR: RustDesk public API fallback or inferred ID-server API port remains active")
-if 'pub fn using_public_server() -> bool {\\n    false\\n}' not in common_text:
+if 'pub fn using_public_server() -> bool {\n    false\n}' not in common_text:
     raise SystemExit("ERROR: SanaDesk is still classified as using the public RustDesk server")
 print("PATCHED: src/common.rs (disable implicit RustDesk Pro API/public-server fallback)")
 # Windows resource metadata is handled by the branding phase.
