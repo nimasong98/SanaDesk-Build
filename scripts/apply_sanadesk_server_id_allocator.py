@@ -216,8 +216,8 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(
         } else {
             rk.sanadesk_issued_at - now
         };
-        // Require a recent timestamp so a captured signed request cannot be
-        // replayed after its nonce-cache entry expires or the server restarts.
+        // Reject stale signed packets even after the in-memory cache expires;
+        // the nonce cache blocks duplicate delivery inside the accepted time window.
         if clock_skew > 600 {
             return (register_pk_response::Result::UUID_MISMATCH, String::new(), Vec::new(), Vec::new());
         }
