@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       server_ip:
-        description: 'SanaDesk test/final server IP or hostname'
+        description: 'Backup server IP/hostname used only if the primary SanaDesk DNS endpoint is unavailable'
         required: true
         default: '37.255.254.139'
 
