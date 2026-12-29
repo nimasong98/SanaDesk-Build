@@ -93,12 +93,10 @@ fn set_sanadesk_private_key_acl() -> ResultType<()> {
     Ok(())
 }
 
-pub fn validate_sanadesk_root_key_pair() -> ResultType<()> {
-    // Limit private-key access before reading or using it. The ID service runs
-    // as LocalSystem; elevated GUI preflight uses the same ACL policy.
-    set_sanadesk_private_key_acl()?;
+pub fn load_sanadesk_root_key_pair() -> ResultType<(String, sign::SecretKey)> {
     const EXPECTED_ROOT_PUBLIC_KEY: &str =
         "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=";
+    set_sanadesk_private_key_acl()?;
     let private_key_text = fs::read_to_string("id_ed25519")
         .context("SanaDesk id_ed25519 private key is missing or unreadable")?;
     let private_key_bytes = base64::decode(private_key_text.trim())
@@ -115,7 +113,11 @@ pub fn validate_sanadesk_root_key_pair() -> ResultType<()> {
     if derived_public_key != EXPECTED_ROOT_PUBLIC_KEY {
         return Err(hbb_common::anyhow::anyhow!("SanaDesk root public key does not match the key embedded in clients"));
     }
-    Ok(())
+    Ok((derived_public_key, secret_key))
+}
+
+pub fn validate_sanadesk_root_key_pair() -> ResultType<()> {
+    load_sanadesk_root_key_pair().map(|_| ())
 }
 
 """
@@ -495,6 +497,8 @@ checks = (
     (rv, "state.pk != rk.pk", "deterministic ID collision protection missing"),
     (rv, "self.check_ip_blocker(&ip, &id).await", "rate limiting must run before peer mutation"),
     (rv, "sanadesk_identity_signature: identity_signature.into()", "UDP/TCP response omits server assignment signature"),
+    ((root / common_rel).read_text(encoding="utf-8"), "pub fn load_sanadesk_root_key_pair()", "root-key loader is missing"),
+    ((root / common_rel).read_text(encoding="utf-8"), "pub fn validate_sanadesk_root_key_pair()", "GUI root-key preflight helper is missing"),
     (rv, "load_sanadesk_root_key_pair()", "ID service startup does not use the shared root-key validator"),
     ((root / common_rel).read_text(encoding="utf-8"), "pub fn validate_sanadesk_root_key_pair()", "shared root-key preflight helper is missing"),
     ((root / common_rel).read_text(encoding="utf-8"), "set_sanadesk_private_key_acl()?;", "server root private key is not protected before use"),
