@@ -11,9 +11,9 @@ if len(sys.argv) != 2:
     raise SystemExit("Usage: python apply_sanadesk_failover.py <source-directory>")
 root = Path(sys.argv[1]).resolve()
 
-PRIMARY_ID = "9950.sanacosoft.ir:9950"
-PRIMARY_NAT = "9949.sanacosoft.ir:9949"
-PRIMARY_RELAY = "9951.sanacosoft.ir:9951"
+PRIMARY_ID = "sanadesk.sanacosoft.ir:9950"
+PRIMARY_NAT = "sanadesk.sanacosoft.ir:9949"
+PRIMARY_RELAY = "sanadesk.sanacosoft.ir:9951"
 BACKUP_HOST = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
 if not BACKUP_HOST or len(BACKUP_HOST) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", BACKUP_HOST):
     raise SystemExit(f"Invalid SANADESK_SERVER_IP backup endpoint: {BACKUP_HOST!r}")
@@ -207,8 +207,8 @@ nat_pattern = re.compile(
 nat_replacement = '''    let mut endpoint_pairs = Vec::<(String, String)>::new();
     for configured in Config::get_rendezvous_servers() {
         let id_endpoint = socket_client::check_port(&configured, RENDEZVOUS_PORT);
-        let nat_endpoint = if id_endpoint.starts_with("9950.sanacosoft.ir") {
-            "9949.sanacosoft.ir:9949".to_owned()
+        let nat_endpoint = if id_endpoint.starts_with("sanadesk.sanacosoft.ir") {
+            "sanadesk.sanacosoft.ir:9949".to_owned()
         } else {
             crate::increase_port(&id_endpoint, -1)
         };
@@ -358,7 +358,7 @@ patch_once(
         Ok(conn)''',
     '''        let relay_server = check_port(relay_server, RELAY_PORT);
         let mut relay_candidates = vec![relay_server.clone()];
-        if relay_server.eq_ignore_ascii_case("9951.sanacosoft.ir:9951") {
+        if relay_server.eq_ignore_ascii_case("sanadesk.sanacosoft.ir:9951") {
             relay_candidates.push("{BACKUP_RELAY}".to_owned());
         }
         let mut last_error: Option<hbb_common::anyhow::Error> = None;
@@ -524,7 +524,7 @@ patch_once(
             .collect();
         let has_sanadesk_primary = configured_endpoints
             .iter()
-            .any(|endpoint| endpoint.eq_ignore_ascii_case("9950.sanacosoft.ir:9950"));
+            .any(|endpoint| endpoint.eq_ignore_ascii_case("sanadesk.sanacosoft.ir:9950"));
         let mut rendezvous_candidates = if has_sanadesk_primary {
             configured_endpoints
         } else {
@@ -558,24 +558,11 @@ patch_once(
         let mut start = Instant::now();
         let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;''',
 )
-patch_once(
-    client_rel,
-    '''            crate::refresh_rendezvous_server();
-        } else if !contained {
-            crate::refresh_rendezvous_server();
-        }
-        log::info!("rendezvous server: {}", rendezvous_server);''',
-    '''            crate::refresh_rendezvous_server();
-        } else if !contained {
-            crate::refresh_rendezvous_server();
-        }
-        log::info!("rendezvous server: {}", rendezvous_server);''',
-)
 
 
 patch_once(
     client_rel,
-    "        if carries_offer {\n            // An offer puts both sides' ICE candidates, every interface address of both\n            // machines, on this socket, so it goes out only once the server's key exchange\n            // has encrypted it. When the server does not complete one, an hbbs from before\n            // the exchange, the offer is dropped and this becomes a punch without WebRTC,\n            // on a fresh socket since the failed exchange may have consumed a message on this one.\n            match secure_tcp_required(&mut socket, &key).await {\n                Ok(()) => exchanged = true,\n                Err(err) => {\n                    log::warn!(\n                        \"WebRTC signalling to {} cannot be encrypted, punching without WebRTC: {}\",\n                        rendezvous_server,\n                        err\n                    );\n                    webrtc_offerer = None;\n                    socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await?;\n                    my_addr = socket.local_addr();\n                }\n            }\n        }\n        if !exchanged && legacy_secure {\n            secure_tcp(&mut socket, &key)\n                .await\n                .map_err(|e| anyhow!(\"Failed to secure tcp: {}\", e))?;\n        }",
+    "        if carries_offer {\n            // An offer puts both sides' ICE candidates, every interface address of both\n            // machines, on this socket, so it goes out only once the server's key exchange has\n            // encrypted it. When the server does not complete one, an hbbs from before the\n            // exchange, the offer is dropped and this becomes a punch without WebRTC, on a fresh\n            // socket since the failed exchange may have consumed a message on this one. Degrade\n            // to no WebRTC, never to WebRTC signalling in the clear.\n            match secure_tcp_required(&mut socket, &key).await {\n                Ok(()) => exchanged = true,\n                Err(err) => {\n                    log::warn!(\n                        \"WebRTC signalling to {} cannot be encrypted, punching without WebRTC: {}\",\n                        rendezvous_server,\n                        err\n                    );\n                    webrtc_offerer = None;\n                    socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await?;\n                    my_addr = socket.local_addr();\n                }\n            }\n        }",
     "        if carries_offer {\n            match secure_tcp_required(&mut socket, &key).await {\n                Ok(()) => exchanged = true,\n                Err(err) => {\n                    let message = format!(\"{:#}\", err).to_ascii_lowercase();\n                    let security_failure = [\n                        \"certificate\", \"signature\", \"signature mismatch\", \"failed to verify\",\n                        \"verification failed\", \"invalid signature\", \"invalid public key\",\n                        \"public key does not match\", \"wrong their public length\",\n                        \"invalid key exchange\", \"missing or invalid signed key exchange\",\n                        \"key exchange version or public key does not match\",\n                    ]\n                    .iter()\n                    .any(|marker| message.contains(marker));\n                    if security_failure {\n                        return Err(err);\n                    }\n                    let mut backup_secured = false;\n                    for candidate in servers.clone() {\n                        let candidate = check_port(candidate, RENDEZVOUS_PORT);\n                        if candidate.eq_ignore_ascii_case(&rendezvous_server) {\n                            continue;\n                        }\n                        let mut backup_socket = match connect_tcp(&*candidate, CONNECT_TIMEOUT).await {\n                            Ok(socket) => socket,\n                            Err(connect_err) => {\n                                let connect_message = format!(\"{:#}\", connect_err).to_ascii_lowercase();\n                                if [\"certificate\", \"signature\", \"invalid public key\", \"public key mismatch\", \"hostname mismatch\", \"unknown issuer\"]\n                                    .iter().any(|marker| connect_message.contains(marker))\n                                {\n                                    return Err(connect_err);\n                                }\n                                log::warn!(\"SanaDesk backup {} connection failed: {}\", candidate, connect_err);\n                                continue;\n                            }\n                        };\n                        match secure_tcp_required(&mut backup_socket, &key).await {\n                            Ok(()) => {\n                                rendezvous_server = candidate;\n                                socket = backup_socket;\n                                my_addr = socket.local_addr();\n                                exchanged = true;\n                                backup_secured = true;\n                                break;\n                            }\n                            Err(backup_err) => {\n                                let backup_message = format!(\"{:#}\", backup_err).to_ascii_lowercase();\n                                if [\n                                    \"certificate\", \"signature\", \"signature mismatch\", \"failed to verify\",\n                                    \"verification failed\", \"invalid signature\", \"invalid public key\",\n                                    \"public key does not match\", \"wrong their public length\",\n                                    \"invalid key exchange\", \"missing or invalid signed key exchange\",\n                                    \"key exchange version or public key does not match\",\n                                ]\n                                .iter()\n                                .any(|marker| backup_message.contains(marker))\n                                {\n                                    return Err(backup_err);\n                                }\n                                log::warn!(\"SanaDesk backup {} key exchange failed: {}\", candidate, backup_err);\n                            }\n                        }\n                    }\n                    if !backup_secured {\n                        webrtc_offerer = None;\n                        socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await?;\n                        my_addr = socket.local_addr();\n                    }\n                }\n            }\n        }\n        if !exchanged && legacy_secure {\n            if let Err(err) = secure_tcp(&mut socket, &key).await {\n                let message = format!(\"{:#}\", err).to_ascii_lowercase();\n                let security_failure = [\n                    \"certificate\", \"signature\", \"signature mismatch\", \"failed to verify\",\n                    \"verification failed\", \"invalid signature\", \"invalid public key\",\n                    \"public key does not match\", \"wrong their public length\",\n                    \"invalid key exchange\", \"missing or invalid signed key exchange\",\n                    \"key exchange version or public key does not match\",\n                ]\n                .iter()\n                .any(|marker| message.contains(marker));\n                if security_failure {\n                    return Err(err);\n                }\n                let mut recovered = false;\n                for candidate in servers.clone() {\n                    let candidate = check_port(candidate, RENDEZVOUS_PORT);\n                    if candidate.eq_ignore_ascii_case(&rendezvous_server) {\n                        continue;\n                    }\n                    let mut backup_socket = match connect_tcp(&*candidate, CONNECT_TIMEOUT).await {\n                        Ok(socket) => socket,\n                        Err(connect_err) => {\n                            log::warn!(\"SanaDesk backup {} connection failed: {}\", candidate, connect_err);\n                            continue;\n                        }\n                    };\n                    match secure_tcp(&mut backup_socket, &key).await {\n                        Ok(()) => {\n                            rendezvous_server = candidate;\n                            socket = backup_socket;\n                            my_addr = socket.local_addr();\n                            recovered = true;\n                            break;\n                        }\n                        Err(backup_err) => {\n                            let backup_message = format!(\"{:#}\", backup_err).to_ascii_lowercase();\n                            if [\n                                \"certificate\", \"signature\", \"signature mismatch\", \"failed to verify\",\n                                \"verification failed\", \"invalid signature\", \"invalid public key\",\n                                \"public key does not match\", \"wrong their public length\",\n                                \"invalid key exchange\", \"missing or invalid signed key exchange\",\n                                \"key exchange version or public key does not match\",\n                            ]\n                            .iter()\n                            .any(|marker| backup_message.contains(marker))\n                            {\n                                return Err(backup_err);\n                            }\n                            log::warn!(\"SanaDesk backup {} secure transport failed: {}\", candidate, backup_err);\n                        }\n                    }\n                }\n                if !recovered {\n                    return Err(anyhow!(\"Failed to secure rendezvous TCP on primary and backup: {}\", err));\n                }\n            }\n        }",
 )
 
@@ -604,7 +591,7 @@ patch_once(
                 let up_cloned = udp_port.clone();
                 let socket_cloned = socket.clone();
                 let mut server_addrs = vec![addr];
-                if rendezvous_server.eq_ignore_ascii_case("9950.sanacosoft.ir:9950")
+                if rendezvous_server.eq_ignore_ascii_case("sanadesk.sanacosoft.ir:9950")
                     && socket.local_addr().map(|local| local.is_ipv4()).unwrap_or(false)
                 {
                     if let Ok(backup_ip) = "{BACKUP_HOST}".parse::<std::net::Ipv4Addr>() {
@@ -676,21 +663,21 @@ patch_once(
 )
 patch_once(
     client_rel,
-    '''                    if elapsed >= retry_interval {
-                        // Send single packet (not double) to reduce network load
-                        if let Err(e) = udp_socket.send_to(&data, server_addr).await {
-                            log::warn!("Failed to send UDP NAT test retry packet: {}", e);
-                        } else {
-                            packets_sent += 1;
-                        }
+    '''                if elapsed >= retry_interval {
+                    // Send single packet (not double) to reduce network load
+                    if let Err(e) = udp_socket.send_to(&data, server_addr).await {
+                        log::warn!("Failed to send UDP NAT test retry packet: {}", e);
+                    } else {
+                        packets_sent += 1;
+                    }
 
-                        // Exponentially increase interval to reduce network pressure
-                        retry_interval = std::cmp::min(
-                            Duration::from_millis((retry_interval.as_millis() as f64 * 1.5) as u64),
-                            MAX_INTERVAL
-                        );
-                        last_send_time = Instant::now();
-                    }''',
+                    // Exponentially increase interval to reduce network pressure
+                    retry_interval = std::cmp::min(
+                        Duration::from_millis((retry_interval.as_millis() as f64 * 1.5) as u64),
+                        MAX_INTERVAL
+                    );
+                    last_send_time = Instant::now();
+                }''',
     '''                    if elapsed >= retry_interval {
                         if !backup_started && server_addrs.len() > 1 && start.elapsed() >= Duration::from_millis(60) {
                             backup_started = true;
@@ -862,16 +849,29 @@ patch_once(
 ws_rel = "libs/hbb_common/src/websocket.rs"
 patch_once(
     ws_rel,
-    '''    let (address, is_domain) = if crate::is_ip_str(endpoint) {
-        (format!("{}:{}", endpoint_host, dst_port), false)
+    '''    let (address, is_domain, sanadesk_tls_endpoint) = if crate::is_ip_str(endpoint) {
+        (format!("{}:{}", endpoint_host, dst_port), false, false)
     } else {
+        let sanadesk_tls_endpoint = endpoint_host.eq_ignore_ascii_case("sanadesk.sanacosoft.ir");
         let domain_path = if relay { "/ws/relay" } else { "/ws/id" };
-        let port = websocket_port(&endpoint_host, &relay_server)
-            .map(|port| format!(":{}", port))
-            .unwrap_or_default();
-        (format!("{}{}{}", endpoint_host, port, domain_path), true)
+        // One SanaDesk hostname terminates TLS at the HTTPS reverse proxy;
+        // the proxy routes these paths to backend ports 9952 and 9953.
+        let port = if sanadesk_tls_endpoint {
+            String::new()
+        } else {
+            websocket_port(&endpoint_host, &relay_server)
+                .map(|port| format!(":{}", port))
+                .unwrap_or_default()
+        };
+        (
+            format!("{}{}{}", endpoint_host, port, domain_path),
+            true,
+            sanadesk_tls_endpoint,
+        )
     };
-    let protocol = if is_domain {
+    let protocol = if sanadesk_tls_endpoint {
+        "wss"
+    } else if is_domain {
         let api_server = Config::get_option("api-server");
         if api_server.starts_with("https") {
             "wss"
@@ -885,12 +885,12 @@ patch_once(
         (format!("{}:{}", endpoint_host, dst_port), false, false)
     } else {
         let (ws_host, domain_path, sanadesk_tls_endpoint) =
-            if endpoint_host.eq_ignore_ascii_case("9950.sanacosoft.ir")
-                || endpoint_host.eq_ignore_ascii_case("9949.sanacosoft.ir")
+            if endpoint_host.eq_ignore_ascii_case("sanadesk.sanacosoft.ir")
+                || endpoint_host.eq_ignore_ascii_case("sanadesk.sanacosoft.ir")
             {
-                ("9952.sanacosoft.ir", "/ws/id", true)
-            } else if endpoint_host.eq_ignore_ascii_case("9951.sanacosoft.ir") {
-                ("9953.sanacosoft.ir", "/ws/relay", true)
+                ("sanadesk.sanacosoft.ir", "/ws/id", true)
+            } else if endpoint_host.eq_ignore_ascii_case("sanadesk.sanacosoft.ir") {
+                ("sanadesk.sanacosoft.ir", "/ws/relay", true)
             } else {
                 (
                     endpoint_host.as_str(),
@@ -934,8 +934,7 @@ patch_once(
     ws_rel,
     """        let danger_accept_invalid_cert = get_cached_tls_accept_invalid_cert(&url);
         Self::try_connect(""",
-    """        let sanadesk_tls_endpoint = url.starts_with("wss://9952.sanacosoft.ir/")
-            || url.starts_with("wss://9953.sanacosoft.ir/");
+    """        let sanadesk_tls_endpoint = url.starts_with("wss://sanadesk.sanacosoft.ir/");
         let danger_accept_invalid_cert = if sanadesk_tls_endpoint {
             Some(false)
         } else {
@@ -954,7 +953,7 @@ checks = (
     (mediator, "MAX_ENDPOINT_FAILS: i64 = 8", "UDP no-response failover threshold missing"),
     (mediator, "did not answer {} consecutive UDP registrations", "UDP outage does not trigger endpoint failover"),
     (mediator, "non_transport_failure", "cryptographic/authentication failures are not separated from transport failover"),
-    (common, "9949.sanacosoft.ir:9949", "NAT TCP service-specific hostname missing"),
+    (common, "sanadesk.sanacosoft.ir:9949", "NAT TCP must use the single SanaDesk domain on port 9949"),
     (common, "endpoint_pairs", "NAT TCP probes do not walk primary/backup endpoint pairs"),
     (common, "if socket_client::check_port(&a, config::RENDEZVOUS_PORT)", "latency cache can override the SanaDesk primary domain"),
     (common, "return (a, b, true);", "primary-first endpoint priority is not enforced"),
@@ -970,14 +969,12 @@ checks = (
     (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
     (client, "probing configured UDP backup", "UDP NAT probe does not independently test the configured backup"),
     (client, "parse::<std::net::Ipv4Addr>()", "UDP NAT fallback must use the configured backup host when it is an IPv4 address"),
-    (client, "parse::<std::net::Ipv4Addr>()", "UDP NAT IP fallback must derive from the configured backup host"),
     (client, "recv_from(&mut buf[..])", "UDP NAT responses are not associated with their actual remote endpoint"),
-    (websocket, "9952.sanacosoft.ir", "WebSocket ID service hostname mapping missing"),
-    (websocket, "9953.sanacosoft.ir", "WebSocket relay service hostname mapping missing"),
-    (websocket, "sanadesk_tls_endpoint", "service-specific TLS WebSocket scheme is not enforced"),
-    (websocket, "Some(false)", "SanaDesk WSS hostnames must never accept invalid TLS certificates"),
-    (websocket, "wss://9952.sanacosoft.ir/", "ID WebSocket certificate verification override is missing"),
-    (websocket, "wss://9953.sanacosoft.ir/", "Relay WebSocket certificate verification override is missing"),
+    (websocket, "endpoint_host.eq_ignore_ascii_case(\"sanadesk.sanacosoft.ir\")", "SanaDesk unified WebSocket domain is not recognized"),
+    (websocket, 'let domain_path = if relay { "/ws/relay" } else { "/ws/id" };', "WebSocket paths must distinguish ID and Relay"),
+    (websocket, "sanadesk_tls_endpoint", "SanaDesk WebSocket TLS scheme is not enforced"),
+    (websocket, "Some(false)", "SanaDesk WSS must always verify certificates"),
+    (websocket, 'url.starts_with("wss://sanadesk.sanacosoft.ir/")', "SanaDesk WSS certificate override is missing"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
@@ -990,7 +987,7 @@ if "[37, 255, 254, 139]" in client:
 print("SUCCESS: SanaDesk domain-first/IP-backup endpoint patch validated.")
 print(" - Rendezvous TCP/UDP uses the primary domain and then the configured IP backup.")
 print(" - UDP silence triggers sequential failover rather than a permanently-open dead socket.")
-print(" - NAT TCP uses 9949.sanacosoft.ir:9949, with 9950 service kept separate.")
+print(" - NAT TCP uses sanadesk.sanacosoft.ir:9949, with 9950 service kept separate.")
 print(" - Relay requests and relay TCP connections try the IP backup after transport failures.")
-print(" - WebSocket ID/Relay use their dedicated TLS hostnames; IP fallback uses ports 9952/9953.")
+print(" - WebSocket uses the single HTTPS domain with /ws/id and /ws/relay; IP fallback uses ports 9952/9953.")
 print(" - Peer/authentication refusals and custom peer relay destinations are not redirected.")
