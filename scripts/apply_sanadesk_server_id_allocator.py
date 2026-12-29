@@ -345,18 +345,6 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(
             }
         }
 
-        // Reject a repeated nonce for the lifetime of the signed request.
-        // Entries are bounded and expire before the request timestamp becomes stale.
-        let nonce = rk.sanadesk_nonce.to_vec();
-        {
-            let mut used_nonces = SANADESK_REGISTRATION_NONCES.lock().await;
-            used_nonces.retain(|_, created| created.elapsed().as_secs() < SANADESK_NONCE_TTL_SECS);
-            if used_nonces.contains_key(&nonce) || used_nonces.len() >= SANADESK_NONCE_CACHE_CAP {
-                return (register_pk_response::Result::TOO_FREQUENT, String::new(), Vec::new(), Vec::new());
-            }
-            used_nonces.insert(nonce, Instant::now());
-        }
-
         let id = Self::sanadesk_id_from_public_key(&rk.pk);
         if !hbb_common::is_valid_custom_id(&id) || id.len() != 16 {
             log::error!("Internal SanaDesk deterministic ID is invalid");
@@ -367,6 +355,19 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(
         // Limit abuse before creating peer state or writing the DB.
         if !self.check_ip_blocker(&ip, &id).await {
             return (register_pk_response::Result::TOO_FREQUENT, String::new(), Vec::new(), Vec::new());
+        }
+
+
+        // Reject a repeated nonce for the lifetime of the signed request.
+        // Entries are bounded and expire before the request timestamp becomes stale.
+        let nonce = rk.sanadesk_nonce.to_vec();
+        {
+            let mut used_nonces = SANADESK_REGISTRATION_NONCES.lock().await;
+            used_nonces.retain(|_, created| created.elapsed().as_secs() < SANADESK_NONCE_TTL_SECS);
+            if used_nonces.contains_key(&nonce) || used_nonces.len() >= SANADESK_NONCE_CACHE_CAP {
+                return (register_pk_response::Result::TOO_FREQUENT, String::new(), Vec::new(), Vec::new());
+            }
+            used_nonces.insert(nonce, Instant::now());
         }
 
         let peer = self.pm.get_or(&id).await;
@@ -527,6 +528,8 @@ checks = (
     (rv, "fn sanadesk_id_from_public_key", "deterministic server ID generator missing"),
     (rv, "SanaDesk-Register-Request-v1", "client proof domain separator missing"),
     (rv, "SANADESK_REGISTRATION_NONCES", "server replay cache missing"),
+    (rv, "self.check_ip_blocker(&ip, &id).await", "rate limiting must run before peer mutation"),
+
     (rv, "clock_skew > 600", "server replay timestamp window missing"),
     (rv, "clock_skew > 600 {\n            // A clock problem is not an identity mismatch", "clock skew must not clear an already assigned client ID"),
     (rv, "SanaDesk-Register-Response-v1", "server response signature domain separator missing"),
