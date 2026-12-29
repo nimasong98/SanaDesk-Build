@@ -40,6 +40,7 @@ patch_once(
   bool no_register_device = 5;
   bytes sanadesk_nonce = 6;
   bytes sanadesk_identity_proof = 7;
+  uint64 sanadesk_issued_at = 8;
 }""",
 )
 patch_once(
@@ -287,12 +288,18 @@ identity_helpers = r'''type Message = RendezvousMessage;
 
 // These domain-separated payloads bind registration to the device key and this
 // exact request. Both client and server encode all byte strings with LE lengths.
-fn sanadesk_registration_request_payload(uuid: &[u8], pk: &[u8], nonce: &[u8]) -> Vec<u8> {
+fn sanadesk_registration_request_payload(
+    uuid: &[u8],
+    pk: &[u8],
+    nonce: &[u8],
+    issued_at: u64,
+) -> Vec<u8> {
     let mut payload = b"SanaDesk-Register-Request-v1\0".to_vec();
     for part in [uuid, pk, nonce] {
         payload.extend_from_slice(&(part.len() as u32).to_le_bytes());
         payload.extend_from_slice(part);
     }
+    payload.extend_from_slice(&issued_at.to_le_bytes());
     payload
 }
 
@@ -301,12 +308,14 @@ fn sanadesk_registration_response_payload(
     uuid: &[u8],
     pk: &[u8],
     nonce: &[u8],
+    issued_at: u64,
 ) -> Vec<u8> {
     let mut payload = b"SanaDesk-Register-Response-v1\0".to_vec();
     for part in [id.as_bytes(), uuid, pk, nonce] {
         payload.extend_from_slice(&(part.len() as u32).to_le_bytes());
         payload.extend_from_slice(part);
     }
+    payload.extend_from_slice(&issued_at.to_le_bytes());
     payload
 }
 '''
@@ -315,7 +324,7 @@ if mediator_text.count("    keep_alive: i32,") != 1:
     raise SystemExit("ERROR: expected one RendezvousMediator keep_alive field")
 mediator_text = mediator_text.replace(
     "    keep_alive: i32,",
-    "    keep_alive: i32,\n    pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,",
+    "    keep_alive: i32,\n    pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>, u64)>,",
     1,
 )
 if mediator_text.count("            keep_alive: crate::DEFAULT_KEEP_ALIVE,") != 2:
@@ -332,7 +341,7 @@ patch_once(
     '''                    Ok(register_pk_response::Result::OK) => {
                         Config::set_key_confirmed(true);''',
     '''                    Ok(register_pk_response::Result::OK) => {
-                        let Some((nonce, uuid, pk)) = self.pending_registration.clone() else {
+                        let Some((nonce, uuid, pk, issued_at)) = self.pending_registration.clone() else {
                             log::warn!("Ignoring SanaDesk ID assignment without a matching pending registration");
                             Config::set_key_confirmed(false);
                             return Ok(());
@@ -352,6 +361,7 @@ patch_once(
                             &uuid,
                             &pk,
                             &nonce,
+                            issued_at,
                         );
                         let Some(root_public_key) = crate::common::get_rs_pk(config::RS_PUB_KEY) else {
                             log::error!("Invalid embedded SanaDesk server root public key");
@@ -391,9 +401,15 @@ patch_once(
             .ok_or_else(|| anyhow::anyhow!("Invalid SanaDesk device private key"))?;
         let uuid = hbb_common::get_uuid();
         let nonce = hbb_common::sodiumoxide::randombytes::randombytes(32);
-        let request_payload = sanadesk_registration_request_payload(&uuid, &pk, &nonce);
+        let issued_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| anyhow::anyhow!("System clock is before the Unix epoch"))?
+            .as_secs();
+        let request_payload =
+            sanadesk_registration_request_payload(&uuid, &pk, &nonce, issued_at);
         let identity_proof = sign::sign(&request_payload, &secret_key);
-        self.pending_registration = Some((nonce.clone(), uuid.clone(), pk.clone()));
+        self.pending_registration =
+            Some((nonce.clone(), uuid.clone(), pk.clone(), issued_at));
         msg_out.set_register_pk(RegisterPk {
             // The ID field is for upstream wire compatibility only. The server ignores it.
             id: Config::get_id(),
@@ -402,6 +418,7 @@ patch_once(
             no_register_device: Config::no_register_device(),
             sanadesk_nonce: nonce.into(),
             sanadesk_identity_proof: identity_proof.into(),
+            sanadesk_issued_at: issued_at,
             ..Default::default()
         });
         socket.send(&msg_out).await?;''',
@@ -416,6 +433,7 @@ ui = (root / ui_rel).read_text(encoding="utf-8")
 checks = (
     (proto, "bytes sanadesk_nonce = 6;", "client nonce protocol field missing"),
     (proto, "bytes sanadesk_identity_proof = 7;", "device proof-of-possession protocol field missing"),
+    (proto, "uint64 sanadesk_issued_at = 8;", "signed registration timestamp protocol field missing"),
     (proto, "bytes sanadesk_identity_signature = 6;", "signed ID response protocol field missing"),
     (config, "id_assigned_by_server: bool", "server-assignment marker missing"),
     (config, "pub fn set_server_assigned_id(id: &str)", "verified server-ID persistence missing"),
@@ -425,6 +443,9 @@ checks = (
     (mediator, "use hbb_common::sodiumoxide::crypto::sign;", "client must use the sodiumoxide crate re-exported by hbb_common"),
     (mediator, "hbb_common::sodiumoxide::randombytes::randombytes(32)", "client nonce source must use hbb_common's sodiumoxide re-export"),
     (mediator, "SanaDesk-Register-Request-v1", "client proof payload helper missing"),
+    (mediator, "sanadesk_issued_at: issued_at", "client registration timestamp is not sent"),
+    (mediator, "duration_since(std::time::UNIX_EPOCH)", "client registration timestamp is not generated"),
+    (mediator, "pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>, u64)>", "pending registration does not retain the signed timestamp"),
     (mediator, "SanaDesk-Register-Response-v1", "client allocation response payload helper missing"),
     (mediator, "pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>", "pending nonce/identity binding missing"),
     (mediator, "sanadesk_identity_proof: identity_proof.into()", "client does not prove private-key ownership"),
