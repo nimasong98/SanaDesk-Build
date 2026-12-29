@@ -447,7 +447,6 @@ checks = (
     (mediator, "duration_since(std::time::UNIX_EPOCH)", "client registration timestamp is not generated"),
     (mediator, "pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>, u64)>", "pending registration does not retain the signed timestamp"),
     (mediator, "SanaDesk-Register-Response-v1", "client allocation response payload helper missing"),
-    (mediator, "pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>", "pending nonce/identity binding missing"),
     (mediator, "sanadesk_identity_proof: identity_proof.into()", "client does not prove private-key ownership"),
     (mediator, "sanadesk_nonce: nonce.into()", "client request nonce missing"),
     (mediator, "rpr.sanadesk_nonce.as_ref() != nonce.as_slice()", "stale/replayed responses are not rejected"),
