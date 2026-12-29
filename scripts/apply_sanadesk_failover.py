@@ -306,8 +306,8 @@ patch_once(
         .drain(..)
         .map(|x| socket_client::check_port(x, config::RENDEZVOUS_PORT))
         .collect();
-    let primary = "9950.sanacosoft.ir:9950";
-    let backup = "37.255.254.139:9950";
+    let primary = "{PRIMARY_ID}";
+    let backup = "{BACKUP_ID}";
     if socket_client::check_port(&a, config::RENDEZVOUS_PORT)
         .eq_ignore_ascii_case(backup)
         && b.iter().any(|candidate| candidate.eq_ignore_ascii_case(primary))
@@ -329,7 +329,7 @@ patch_once(
         a = b.pop().unwrap_or(a);
         false
     };
-    (a, b, c)''',
+    (a, b, c)'''.replace("{PRIMARY_ID}", PRIMARY_ID).replace("{BACKUP_ID}", BACKUP_ID),
 )
 
 # A relay peer may advertise the SanaDesk relay hostname. Only that exact
