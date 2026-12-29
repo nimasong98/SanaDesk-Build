@@ -261,6 +261,12 @@ if /I "%SERVICE%"=="SanaDesk-ID" (
         echo Refusing to install the SanaDesk-ID service with a different identity.
         exit /b 9
     )
+    rem Validate that the private key derives the pinned public key before NSSM changes.
+    "%ROOT%\bin\SanaDesk-ID.exe" --sanadesk-key-check=verify
+    if errorlevel 1 (
+        echo ERROR: SanaDesk root-key pair validation failed.
+        exit /b 10
+    )
 )
 if not exist "%ROOT%\logs" mkdir "%ROOT%\logs"
 
@@ -287,6 +293,8 @@ if errorlevel 1 exit /b 6
 exit /b 0
 '''.replace("__SANADESK_SERVER_IP__", host)
 write("ui/setup/service/run.cmd", run_cmd)
+if '"%ROOT%\\bin\\SanaDesk-ID.exe" --sanadesk-key-check=verify' not in run_cmd:
+    raise SystemExit("Service runner must validate the full root-key pair before installing SanaDesk-ID.")
 
 nsi_path = "ui/setup.nsi"
 nsi = read(nsi_path)
