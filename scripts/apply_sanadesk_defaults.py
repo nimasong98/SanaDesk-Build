@@ -40,69 +40,7 @@ patch(
     f'pub const RS_PUB_KEY: &str = "{public_key}";',
 )
 
-# SanaDesk uses a fixed DNS endpoint list compiled into the client. Ignore old
-# per-profile custom server choices, executable metadata and cached latency
-# selection so an IP move is handled by updating DNS, not by reinstalling clients.
-patch(
-    "libs/hbb_common/src/config.rs",
-    """    pub fn get_rendezvous_server() -> String {
-        let mut rendezvous_server = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
-        if rendezvous_server.is_empty() {
-            rendezvous_server = Self::get_option("custom-rendezvous-server");
-        }
-        if rendezvous_server.is_empty() {
-            rendezvous_server = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
-        }
-        if rendezvous_server.is_empty() {
-            rendezvous_server = CONFIG2.read().unwrap().rendezvous_server.clone();
-        }
-        if rendezvous_server.is_empty() {
-            rendezvous_server = Self::get_rendezvous_servers()
-                .drain(..)
-                .next()
-                .unwrap_or_default();
-        }
-        if !rendezvous_server.contains(':') {
-            rendezvous_server = format!("{rendezvous_server}:{RENDEZVOUS_PORT}");
-        }
-        rendezvous_server
-    }""",
-    """    pub fn get_rendezvous_server() -> String {
-        RENDEZVOUS_SERVERS.first().copied().unwrap_or("").to_owned()
-    }""",
-)
-patch(
-    "libs/hbb_common/src/config.rs",
-    """    pub fn get_rendezvous_servers() -> Vec<String> {
-        let s = EXE_RENDEZVOUS_SERVER.read().unwrap().clone();
-        if !s.is_empty() {
-            return vec![s];
-        }
-        let s = Self::get_option("custom-rendezvous-server");
-        if !s.is_empty() {
-            return vec![s];
-        }
-        let s = PROD_RENDEZVOUS_SERVER.read().unwrap().clone();
-        if !s.is_empty() {
-            return vec![s];
-        }
-        let serial_obsolute = CONFIG2.read().unwrap().serial > SERIAL;
-        if serial_obsolute {
-            let ss: Vec<String> = Self::get_option("rendezvous-servers")
-                .split(',')
-                .filter(|x| x.contains('.'))
-                .map(|x| x.to_owned())
-                .collect();
-            if !ss.is_empty() {
-                return ss;
-            }
-        }
-        return RENDEZVOUS_SERVERS.iter().map(|x| x.to_string()).collect();
-    }""",
-    """    pub fn get_rendezvous_servers() -> Vec<String> {
-        RENDEZVOUS_SERVERS.iter().map(|server| server.to_string()).collect()
-    }""",
-)
+# Config::get_rendezvous_server(s) is patched once in apply_sanadesk_branding.py.
 
 for name, old_port, new_port in (
     ("RENDEZVOUS_PORT", 21116, 9950),
@@ -215,15 +153,6 @@ api_end = common_text.find("pub fn is_public", api_start)
 api_body = common_text[api_start:api_end]
 if api_start < 0 or api_end < 0 or "admin.rustdesk.com" in api_body or "increase_port" in api_body:
     raise SystemExit("ERROR: RustDesk public API fallback or inferred ID-server API port remains active")
-config_path = root / "libs/hbb_common/src/config.rs"
-config_text = config_path.read_text(encoding="utf-8")
-for obsolete in (
-    "EXE_RENDEZVOUS_SERVER.read().unwrap().clone()",
-    'Self::get_option("custom-rendezvous-server")',
-    "CONFIG2.read().unwrap().rendezvous_server.clone()",
-):
-    if obsolete in config_text[config_text.find("pub fn get_rendezvous_server()"):config_text.find("pub fn reset_online()")]:
-        raise SystemExit(f"ERROR: legacy rendezvous override remains active in SanaDesk client: {obsolete}")
 if 'pub fn using_public_server() -> bool {\n    false\n}' not in common_text:
     raise SystemExit("ERROR: SanaDesk is still classified as using the public RustDesk server")
 print("PATCHED: src/common.rs (disable implicit RustDesk Pro API/public-server fallback)")
