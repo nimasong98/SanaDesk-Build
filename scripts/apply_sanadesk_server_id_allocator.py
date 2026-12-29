@@ -87,6 +87,42 @@ patch_once(
         let sk = Some(server_secret_key);''',
 )
 
+# The original helper silently generated a replacement root key when the file
+# was absent. It is now unreachable and removed to avoid dead code/warnings.
+patch_once(
+    rv_rel,
+    """    #[inline]
+    fn get_server_sk(key: &str) -> ResultType<(String, Option<sign::SecretKey>)> {
+        let mut out_sk = None;
+        let mut key = key.to_owned();
+        if let Ok(sk) = base64::decode(&key) {
+            if sk.len() == sign::SECRETKEYBYTES {
+                log::info!("The key is a crypto private key");
+                key = base64::encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+                let mut tmp = [0u8; sign::SECRETKEYBYTES];
+                tmp[..].copy_from_slice(&sk);
+                out_sk = Some(sign::SecretKey(tmp));
+            }
+        }
+
+        if key.is_empty() || key == "-" || key == "_" {
+            let (pk, sk) = crate::common::gen_sk(0)?;
+            out_sk = sk;
+            if !key.is_empty() {
+                key = pk;
+            }
+        }
+
+        if !key.is_empty() {
+            log::info!("Key: {}", key);
+        }
+        Ok((key, out_sk))
+    }
+
+""",
+    "",
+)
+
 registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u8], pk: &[u8], nonce: &[u8]) -> Vec<u8> {
         let mut payload = b"SanaDesk-Register-Request-v1\0".to_vec();
         for part in [uuid, pk, nonce] {
@@ -352,6 +388,8 @@ if any(token in db for token in ("sanadesk_device_ids", "get_or_assign_id", "rem
     raise SystemExit("ERROR: an ID mapping table/allocation remains in database.rs")
 if any(token in rv for token in ("active_key", "SanaDeskActiveKey", "sanadesk_epoch")):
     raise SystemExit("ERROR: operational key rotation remains in the ID server")
+if "fn get_server_sk(" in rv or "crate::common::gen_sk(" in rv:
+    raise SystemExit("ERROR: upstream automatic root-key generation path remains reachable")
 
 print("SUCCESS: SanaDesk stable-root ID protocol patched.")
 print(" - Only id_ed25519 and id_ed25519.pub define the persistent server identity.")
