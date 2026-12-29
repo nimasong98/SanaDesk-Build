@@ -16,20 +16,36 @@ file is missing, or the pair does not match, service installation is stopped.
 Restore the original key pair from a secure backup; do not generate a new root
 key for an existing client population.
 
-On first startup with a valid root pair, the server creates a separate
-operational signing key (id_ed25519.active.1) and an append-only key-generation
-ledger (id_ed25519.active.epoch), both protected by restrictive Windows ACLs. These files persist across restarts and
-upgrades. The operational key rotates automatically every 365 days; the
-certificate is signed by the unchanged root key and is distributed inside
-ordinary ID-server responses. No external URL, HTTP API, or key-distribution
-service is used.
+SanaDesk uses exactly these two files as its permanent server identity:
+  id_ed25519      private Ed25519 root key
+  id_ed25519.pub  matching public key pinned in the clients
 
-Uninstall stops/removes the Windows services and leaves all root/operational
-keys, the epoch ledger, the peer database and .env settings in place. Back up
-the root private key, its public key, all id_ed25519.active.* files, the
-id_ed25519.active.epoch ledger and db_v2.sqlite3 together. A lost root private
-key cannot be recovered by operational-key rotation; restore it from backup
-or rebuild clients with a new pinned root.
+The ID service reads the existing private key directly, derives its public
+key and checks it against id_ed25519.pub and the public key embedded in the
+clients. It refuses to start if a file is missing, malformed or mismatched.
+It never generates a replacement key. The root key is the sole signing
+identity for ordinary ID-server protocol messages.
+
+To move the server to another Windows machine, copy the same two files into
+the new permanent server folder before installing the services. The physical
+machine, installation path, IP address and peer database do not determine
+the SanaDesk server identity. Keep a secure offline backup of both files.
+Never upload id_ed25519 to GitHub or include it in any client/server package.
+
+Device IDs are computed by the ID server from each client's persistent public
+key, so a new server with an empty database can issue the same ID again.
+Clients migrating from the previous random/database-backed ID allocator will
+receive a new 16-character ID on first registration; old numeric IDs cannot
+be reconstructed from the two server key files. Saved peer/address-book
+entries referring to those old IDs may need a one-time update. After that
+migration, IDs remain stable as long as each client keeps its own key pair.
+
+Uninstall stops/removes the Windows services and leaves the two root-key
+files, peer database and .env settings in place. The peer database may hold
+other metadata, but it is not required to reproduce deterministic device IDs.
+A lost or compromised root private key cannot be recovered automatically;
+restore the original backup or coordinate a new pinned key with updated
+clients before returning the server to service.
 
 This package builds the original desktop application from the upstream
 RustDesk Server Tauri source, at the exact pinned revision used by SanaDesk.
@@ -72,7 +88,7 @@ Logs
 Settings
   - View/change the Relay host; port 9951 is applied automatically.
   - Saving changes the SanaDesk-ID NSSM parameters and restarts ID when running.
-  - Display the permanent root public key from id_ed25519.pub (the key pinned in clients). The separate operational signing key is distributed automatically and is not manually copied into clients.
+  - Display the permanent root public key from id_ed25519.pub (the only server identity key pinned in clients). The private key is never displayed.
   - Edit the root .env configuration and restart running server services after save.
   - The private key is never displayed or regenerated.
 
@@ -98,20 +114,22 @@ prerequisites\MicrosoftEdgeWebView2Setup.exe
 LICENSE                   Upstream server license
 SHA256.txt                SHA256 checksums for package files
 
-The package does not contain id_ed25519, id_ed25519.pub, any
-id_ed25519.active.* private keys, the id_ed25519.active.epoch ledger or .env.
-Existing server keys, database and environment configuration are preserved
-on extraction. Private-key files are restricted to Windows SYSTEM and
-Administrators by the ID server when they are created or loaded.
+The package does not contain id_ed25519, id_ed25519.pub or .env.
+Place the original two-file key pair in the permanent server folder yourself.
+The installer preserves existing key files, database and environment
+configuration. The ID service restricts access to the private key for
+Windows SYSTEM and local Administrators.
 
 Manual ZIP installation / upgrade in an existing SanaDesk server folder
 --------------------------------------------------------
-1. Stop the old SanaDesk-ID service and back up id_ed25519,
-   id_ed25519.pub, every id_ed25519.active.* file, id_ed25519.active.epoch,
-   db_v2.sqlite3 and .env as one consistent server snapshot.
-   Confirm that id_ed25519.pub equals the public key pinned in the clients.
-   If it does not, do not install this server update until the client root-key
-   mismatch is resolved.
+1. Stop the old SanaDesk-ID service and securely back up id_ed25519 and
+   id_ed25519.pub. Back up .env and db_v2.sqlite3 separately if you need to
+   preserve server settings or existing peer metadata. Confirm that
+   id_ed25519.pub equals the public key pinned in clients. Never replace the
+   root key pair when upgrading an existing deployment.
+   When upgrading clients from the old database-backed allocator, expect a
+   one-time change to each device's ID; update saved peer/address-book entries
+   where required. The new IDs are stable after first registration.
    If WebView2 is not installed, run
    prerequisites\MicrosoftEdgeWebView2Setup.exe /silent /install first.
 2. Extract this ZIP into the existing permanent server directory (for example
