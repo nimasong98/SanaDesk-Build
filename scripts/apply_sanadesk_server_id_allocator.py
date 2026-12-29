@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assign stable SanaDesk IDs from authenticated device keys; no ID mapping DB."""
+"""Use the two persistent SanaDesk root-key files and issue IDs server-side."""
 from __future__ import annotations
 
 import re
@@ -9,6 +9,8 @@ from pathlib import Path
 if len(sys.argv) != 2:
     raise SystemExit("Usage: python apply_sanadesk_server_id_allocator.py <server-source-directory>")
 root = Path(sys.argv[1]).resolve()
+
+ROOT_PUBLIC_KEY = "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU="
 
 def patch_once(rel: str, old: str, new: str) -> None:
     path = root / rel
@@ -32,7 +34,7 @@ patch_once(
   bool no_register_device = 5;
 }""",
     """message RegisterPk {
-  // id is retained for wire compatibility and is ignored by SanaDesk servers.
+  // id is retained for wire compatibility; SanaDesk ignores client-supplied IDs.
   string id = 1;
   bytes uuid = 2;
   bytes pk = 3;
@@ -44,18 +46,42 @@ patch_once(
 )
 patch_once(
     proto_rel,
-    """  int32 keep_alive = 2;
+    """message RegisterPkResponse {
+  enum Result {""",
+    """message RegisterPkResponse {
+  // ID is computed by the SanaDesk server from the persistent device public key.
   string id = 3;
-}""",
-    """  int32 keep_alive = 2;
-  // Server-computed deterministic ID. The client must not generate or choose this value.
-  string id = 3;
+  reserved 4;
   bytes sanadesk_nonce = 5;
   bytes sanadesk_identity_signature = 6;
-}""",
+  enum Result {""",
 )
 
 rv_rel = "src/rendezvous_server.rs"
+# A missing or mismatched key pair must stop the ID server. Never silently
+# generate a new identity on a fresh machine or when the key was not copied.
+patch_once(
+    rv_rel,
+    "        let (key, sk) = Self::get_server_sk(key)?;",
+    f'''        // SanaDesk's server identity is intentionally static. Both files must be
+        // provisioned in the service working directory before the ID service starts.
+        // The private key is never generated automatically in SanaDesk mode.
+        let _provided_key = key;
+        if !std::path::Path::new("id_ed25519").is_file()
+            || !std::path::Path::new("id_ed25519.pub").is_file()
+        {{
+            bail!("SanaDesk requires id_ed25519 and id_ed25519.pub beside SanaDesk-ID.exe; refusing to generate a replacement identity");
+        }}
+        let (key, sk) = Self::get_server_sk("-")?;
+        let stored_public_key = std::fs::read_to_string("id_ed25519.pub")?;
+        if stored_public_key.trim() != key || key != "{ROOT_PUBLIC_KEY}" {{
+            bail!("SanaDesk root key pair does not match the public key pinned in the clients");
+        }}
+        if sk.is_none() {{
+            bail!("SanaDesk root private key is unavailable");
+        }}''',
+)
+
 registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u8], pk: &[u8], nonce: &[u8]) -> Vec<u8> {
         let mut payload = b"SanaDesk-Register-Request-v1\0".to_vec();
         for part in [uuid, pk, nonce] {
@@ -70,23 +96,20 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
         uuid: &[u8],
         pk: &[u8],
         nonce: &[u8],
-        epoch: u64,
     ) -> Vec<u8> {
         let mut payload = b"SanaDesk-Register-Response-v1\0".to_vec();
         for part in [id.as_bytes(), uuid, pk, nonce] {
             payload.extend_from_slice(&(part.len() as u32).to_le_bytes());
             payload.extend_from_slice(part);
         }
-        payload.extend_from_slice(&epoch.to_le_bytes());
         payload
     }
 
-    /// The ID is derived only by the server from the persistent device public key.
-    /// 75 bits are retained in a 16-character ID accepted by RustDesk's validator.
+    /// The ID is computed only by the server from the stable client public key.
+    /// 75 bits fit a 16-character value accepted by RustDesk's custom-ID validator.
     fn sanadesk_id_from_public_key(pk: &[u8]) -> String {
-        use hbb_common::sha2::{Digest, Sha256};
         const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        let digest = Sha256::digest(pk);
+        let digest = sodiumoxide::crypto::hash::sha256::hash(pk).0;
         let mut id = String::with_capacity(16);
         id.push('S');
         let mut accumulator = 0u32;
@@ -103,8 +126,8 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
         id
     }
 
-    /// Verifies client ownership of PK, computes the ID, updates the peer record,
-    /// and signs the exact assignment response. UUID is metadata; PK is identity.
+    /// Verifies proof of possession, assigns the deterministic ID, updates the
+    /// existing peer registry, then signs the exact assignment with id_ed25519.
     async fn register_pk(
         &mut self,
         rk: RegisterPk,
@@ -146,9 +169,9 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
         }
 
         let ip = addr.ip().to_string();
-        // Apply abuse/rate controls before creating or modifying any peer record.
+        // Limit abuse before creating peer state or writing the DB.
         if !self.check_ip_blocker(&ip, &id).await {
-            return (register_pk_response::Result::TOO_FREQUENT, id, rk.sanadesk_nonce.to_vec(), Vec::new());
+            return (register_pk_response::Result::TOO_FREQUENT, String::new(), Vec::new(), Vec::new());
         }
 
         let peer = self.pm.get_or(&id).await;
@@ -156,7 +179,7 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
             let state = peer.read().await;
             if !state.pk.is_empty() && state.pk != rk.pk {
                 log::error!("SanaDesk deterministic-ID collision detected for {}", id);
-                return (register_pk_response::Result::SERVER_ERROR, id, rk.sanadesk_nonce.to_vec(), Vec::new());
+                return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
             }
             (
                 state.socket_addr.port() == 0
@@ -171,7 +194,7 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
         if req_pk.1.elapsed().as_secs() > 6 {
             req_pk.0 = 0;
         } else if req_pk.0 > 2 {
-            return (register_pk_response::Result::TOO_FREQUENT, id, rk.sanadesk_nonce.to_vec(), Vec::new());
+            return (register_pk_response::Result::TOO_FREQUENT, String::new(), Vec::new(), Vec::new());
         }
         req_pk.0 += 1;
         req_pk.1 = Instant::now();
@@ -204,34 +227,34 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
                 ip,
             ).await;
             if result != register_pk_response::Result::OK {
-                return (result, id, rk.sanadesk_nonce.to_vec(), Vec::new());
+                return (result, String::new(), Vec::new(), Vec::new());
             }
         }
 
-        let active = self.inner.active_key.read().await;
+        let Some(server_secret_key) = self.inner.sk.as_ref() else {
+            log::error!("SanaDesk root signing key is unavailable after startup");
+            return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
+        };
         let response_payload = Self::sanadesk_registration_response_payload(
             &id,
             &rk.uuid,
             &rk.pk,
             &rk.sanadesk_nonce,
-            active.epoch,
         );
-        let signature = sign::sign(&response_payload, &active.secret_key);
+        let signature = sign::sign(&response_payload, server_secret_key);
         (
             register_pk_response::Result::OK,
             id,
             rk.sanadesk_nonce.to_vec(),
-            signature.to_vec(),
+            signature,
         )
     }
 
 '''
 patch_once(
     rv_rel,
-    """    #[inline]
-    async fn handle_udp(""",
-    registration_helper + """    #[inline]
-    async fn handle_udp(""",
+    "    #[inline]\n    async fn handle_udp(",
+    registration_helper + "    #[inline]\n    async fn handle_udp(",
 )
 
 rv_path = root / rv_rel
@@ -308,21 +331,26 @@ checks = (
     (rv, "SanaDesk-Register-Request-v1", "client proof domain separator missing"),
     (rv, "SanaDesk-Register-Response-v1", "server response signature domain separator missing"),
     (rv, "sign::verify(&identity_proof, &public_key)", "server does not verify client PK ownership"),
-    (rv, "self.inner.active_key.read().await", "server response is not signed by its certified operational key"),
+    (rv, "sign::sign(&response_payload, server_secret_key)", "assignment is not signed with the persistent root private key"),
     (rv, "state.pk != rk.pk", "deterministic ID collision protection missing"),
     (rv, "self.check_ip_blocker(&ip, &id).await", "rate limiting must run before peer mutation"),
     (rv, "sanadesk_identity_signature: identity_signature.into()", "UDP/TCP response omits server assignment signature"),
-    (rv, "return true;", "TCP/WebSocket registration must keep the connection alive"),
+    (rv, "SanaDesk requires id_ed25519 and id_ed25519.pub", "server does not fail closed when persistent keys are missing"),
+    (rv, "stored_public_key.trim() != key", "server does not cross-check the public/private key pair"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
-    raise SystemExit("ERROR: SanaDesk identity protocol validation failed: " + "; ".join(missing))
+    raise SystemExit("ERROR: SanaDesk stable-root identity validation failed: " + "; ".join(missing))
 
 db = (root / "src/database.rs").read_text(encoding="utf-8")
-if "sanadesk_device_ids" in db or "get_or_assign_id" in db or "remember_device_id" in db:
-    raise SystemExit("ERROR: legacy server-side ID mapping table/allocation remains in database.rs")
-print("SUCCESS: deterministic server-issued identity protocol patched.")
-print(" - IDs are computed only by the server from the stable device public key.")
-print(" - No ID mapping table or previous server database is required.")
-print(" - RegisterPk proves client-key ownership and the server signs the exact ID response.")
+if any(token in db for token in ("sanadesk_device_ids", "get_or_assign_id", "remember_device_id")):
+    raise SystemExit("ERROR: an ID mapping table/allocation remains in database.rs")
+if any(token in rv for token in ("active_key", "SanaDeskActiveKey", "sanadesk_epoch")):
+    raise SystemExit("ERROR: operational key rotation remains in the ID server")
+
+print("SUCCESS: SanaDesk stable-root ID protocol patched.")
+print(" - Only id_ed25519 and id_ed25519.pub define the persistent server identity.")
+print(" - Server startup fails closed if either file is missing or the pair is not pinned.")
+print(" - Device IDs are computed by the server from the persistent client public key.")
+print(" - RegisterPk proves client-key ownership; the exact assignment is signed by id_ed25519.")
 print(" - UDP and TCP/WebSocket use the same registration handler.")
