@@ -67,18 +67,16 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Apply SanaDesk defaults, server-assigned IDs and key rotation
+      - name: Apply SanaDesk defaults and stable-root server-issued IDs
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m py_compile scripts\apply_sanadesk_server_defaults.py scripts\apply_sanadesk_server_id_allocator.py scripts\apply_sanadesk_key_rotation_server.py
+          python -m py_compile scripts\apply_sanadesk_server_defaults.py scripts\apply_sanadesk_server_id_allocator.py
           if ($LASTEXITCODE -ne 0) { throw 'A SanaDesk server patch script has a Python syntax error' }
           python scripts\apply_sanadesk_server_defaults.py server-source
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server configuration patch failed' }
           python scripts\apply_sanadesk_server_id_allocator.py server-source
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server-assigned ID patch failed' }
-          python scripts\apply_sanadesk_key_rotation_server.py server-source
-          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk server operational-key rotation patch failed' }
 
       - name: Build SanaDesk server binaries
         shell: pwsh
