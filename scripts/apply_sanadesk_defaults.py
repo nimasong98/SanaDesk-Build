@@ -151,6 +151,24 @@ print("PATCHED: src/common.rs (force the pinned SanaDesk public key)")
 # or to an inferred HTTP port beside the ID server. An explicitly configured,
 # non-public API endpoint is still supported.
 common_text = common_path.read_text(encoding="utf-8")
+# Ignore Windows executable-license host overrides. SanaDesk's server address
+# is the compiled DNS endpoint list; old EXE metadata must not redirect clients.
+license_host_override = """    #[cfg(windows)]
+    if let Ok(lic) = crate::platform::get_license_from_exe_name() {
+        if !lic.host.is_empty() {
+            a = lic.host;
+        }
+    }
+"""
+if common_text.count(license_host_override) != 1:
+    raise SystemExit("ERROR: expected one Windows executable-host override in get_rendezvous_server")
+common_text = common_text.replace(
+    license_host_override,
+    "    // SanaDesk always uses its compiled DNS endpoint list; ignore old executable host metadata.\n",
+    1,
+)
+common_path.write_text(common_text, encoding="utf-8", newline="")
+print("PATCHED: src/common.rs (ignore stale executable rendezvous-host override)")
 new_api_resolver = """fn get_api_server_(api: String, _custom: String) -> String {
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
@@ -186,6 +204,12 @@ common_text = common_text.replace(
     1,
 )
 common_path.write_text(common_text, encoding="utf-8", newline="")
+host_start = common_text.find("pub async fn get_rendezvous_server")
+host_end = common_text.find("#[inline]", host_start)
+host_body = common_text[host_start:host_end]
+if host_start < 0 or host_end < 0 or "lic.host" in host_body or "get_license_from_exe_name" in host_body:
+    raise SystemExit("ERROR: stale Windows executable host override remains active in SanaDesk")
+
 api_start = common_text.find("fn get_api_server_")
 api_end = common_text.find("pub fn is_public", api_start)
 api_body = common_text[api_start:api_end]
