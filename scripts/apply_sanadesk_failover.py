@@ -927,6 +927,23 @@ patch_once(
     };''',
 )
 
+# On SanaDesk's dedicated WSS hostnames, force certificate verification even
+# when the profile contains an old "accept invalid cert" cache entry. For other
+# non-SanaDesk WebSocket endpoints, preserve upstream behavior.
+patch_once(
+    ws_rel,
+    """        let danger_accept_invalid_cert = get_cached_tls_accept_invalid_cert(&url);
+        Self::try_connect(""",
+    """        let sanadesk_tls_endpoint = url.starts_with("wss://9952.sanacosoft.ir/")
+            || url.starts_with("wss://9953.sanacosoft.ir/");
+        let danger_accept_invalid_cert = if sanadesk_tls_endpoint {
+            Some(false)
+        } else {
+            get_cached_tls_accept_invalid_cert(&url)
+        };
+        Self::try_connect(""",
+)
+
 # Static contracts: fail before Cargo if one route or failover hook is absent.
 mediator = (root / mediator_rel).read_text(encoding="utf-8")
 common = (root / common_rel).read_text(encoding="utf-8")
@@ -958,6 +975,9 @@ checks = (
     (websocket, "9952.sanacosoft.ir", "WebSocket ID service hostname mapping missing"),
     (websocket, "9953.sanacosoft.ir", "WebSocket relay service hostname mapping missing"),
     (websocket, "sanadesk_tls_endpoint", "service-specific TLS WebSocket scheme is not enforced"),
+    (websocket, "Some(false)", "SanaDesk WSS hostnames must never accept invalid TLS certificates"),
+    (websocket, "wss://9952.sanacosoft.ir/", "ID WebSocket certificate verification override is missing"),
+    (websocket, "wss://9953.sanacosoft.ir/", "Relay WebSocket certificate verification override is missing"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
