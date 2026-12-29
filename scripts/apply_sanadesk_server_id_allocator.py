@@ -112,27 +112,10 @@ rv_rel = "src/rendezvous_server.rs"
 patch_once(
     rv_rel,
     "        let (key, sk) = Self::get_server_sk(key)?;",
-    f'''        // SanaDesk's server identity is intentionally static. Both files must be
-        // provisioned in the service working directory before the ID service starts.
-        // The private key is never generated automatically in SanaDesk mode.
+    f'''        // The permanent root key pair is shared by the GUI preflight and ID service.
+        // Never invoke upstream's automatic key-generation path.
         let _provided_key = key;
-        if !std::path::Path::new("id_ed25519").is_file()
-            || !std::path::Path::new("id_ed25519.pub").is_file()
-        {{
-            bail!("SanaDesk requires id_ed25519 and id_ed25519.pub beside SanaDesk-ID.exe; refusing to generate a replacement identity");
-        }}
-        // Load the existing private key directly. Do not call get_server_sk/gen_sk:
-        // upstream gen_sk() creates a new key pair when the private file is absent.
-        let private_key_text = std::fs::read_to_string("id_ed25519")?;
-        let private_key_bytes = base64::decode(private_key_text.trim())?;
-        let Some(server_secret_key) = sign::SecretKey::from_slice(&private_key_bytes) else {{
-            bail!("SanaDesk id_ed25519 is not a valid Ed25519 secret key");
-        }};
-        let key = base64::encode(server_secret_key.public_key());
-        let stored_public_key = std::fs::read_to_string("id_ed25519.pub")?;
-        if stored_public_key.trim() != key || key != "{ROOT_PUBLIC_KEY}" {{
-            bail!("SanaDesk root key pair does not match the public key pinned in the clients");
-        }}
+        let (key, server_secret_key) = crate::common::load_sanadesk_root_key_pair()?;
         let sk = Some(server_secret_key);''',
 )
 
@@ -476,7 +459,10 @@ checks = (
     (rv, "state.pk != rk.pk", "deterministic ID collision protection missing"),
     (rv, "self.check_ip_blocker(&ip, &id).await", "rate limiting must run before peer mutation"),
     (rv, "sanadesk_identity_signature: identity_signature.into()", "UDP/TCP response omits server assignment signature"),
-    (rv, "SanaDesk requires id_ed25519 and id_ed25519.pub", "server does not fail closed when persistent keys are missing"),
+    (rv, "load_sanadesk_root_key_pair()", "ID service startup does not use the shared root-key validator"),
+    ((root / common_rel).read_text(encoding="utf-8"), "pub fn validate_sanadesk_root_key_pair()", "shared root-key preflight helper is missing"),
+    ((root / "src/main.rs").read_text(encoding="utf-8"), "--sanadesk-key-check=[VALUE]", "headless root-key preflight CLI option is missing"),
+    ((root / "src/main.rs").read_text(encoding="utf-8"), 'get_arg("sanadesk-key-check") == "verify"', "headless root-key preflight does not exit before starting listeners"),
     (rv, "stored_public_key.trim() != key", "server does not cross-check the public/private key pair"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
