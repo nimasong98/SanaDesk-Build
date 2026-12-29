@@ -243,6 +243,20 @@ if change_count != 1:
 ui_path.write_text(ui_text, encoding="utf-8", newline="")
 print("PATCHED: src/ui_interface.rs (client-selected Change ID disabled)")
 
+# Lock the Change ID menu in both front ends. Sciter is used by x86; Flutter
+# is used by x64. The Rust-side guard above also blocks direct IPC/CLI calls.
+patch_once(
+    "src/ui/index.tis",
+    'const disable_change_id = handler.get_builtin_option("disable-change-id") == "Y";',
+    "const disable_change_id = true;",
+)
+patch_once(
+    "flutter/lib/common.dart",
+    """bool isChangeIdDisabled() =>
+    bind.mainGetBuildinOption(key: kOptionDisableChangeId) == 'Y';""",
+    "bool isChangeIdDisabled() => true;",
+)
+
 # The Windows service is authoritative; copy only its verified assigned ID to UI.
 ipc_rel = "src/ipc.rs"
 patch_once(
@@ -417,6 +431,8 @@ checks = (
     (mediator, "sign::verify(&rpr.sanadesk_identity_signature, &root_public_key)", "server assignment signature is not verified"),
     (mediator, "Config::set_server_assigned_id(assigned_id);", "ID is persisted before/without server signature validation"),
     (ui, "SanaDesk device IDs are assigned by the server", "client-selected ID API remains enabled"),
+    ((root / "src/ui/index.tis").read_text(encoding="utf-8"), "const disable_change_id = true;", "Sciter Change ID menu is still enabled"),
+    ((root / "flutter/lib/common.dart").read_text(encoding="utf-8"), "bool isChangeIdDisabled() => true;", "Flutter Change ID menu is still enabled"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
