@@ -96,6 +96,8 @@ fn set_sanadesk_private_key_acl() -> ResultType<()> {
 pub fn load_sanadesk_root_key_pair() -> ResultType<(String, sign::SecretKey)> {
     const EXPECTED_ROOT_PUBLIC_KEY: &str =
         "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=";
+    sodiumoxide::init()
+        .map_err(|_| hbb_common::anyhow::anyhow!("Could not initialize libsodium for SanaDesk root-key validation"))?;
     set_sanadesk_private_key_acl()?;
     let private_key_text = fs::read_to_string("id_ed25519")
         .context("SanaDesk id_ed25519 private key is missing or unreadable")?;
@@ -504,6 +506,7 @@ checks = (
     ((root / common_rel).read_text(encoding="utf-8"), "pub fn validate_sanadesk_root_key_pair()", "GUI root-key preflight helper is missing"),
     (rv, "load_sanadesk_root_key_pair()", "ID service startup does not use the shared root-key validator"),
     ((root / common_rel).read_text(encoding="utf-8"), "pub fn validate_sanadesk_root_key_pair()", "shared root-key preflight helper is missing"),
+    ((root / common_rel).read_text(encoding="utf-8"), "sodiumoxide::init()", "libsodium is not initialized before deriving the root public key"),
     ((root / common_rel).read_text(encoding="utf-8"), "set_sanadesk_private_key_acl()?;", "server root private key is not protected before use"),
     ((root / common_rel).read_text(encoding="utf-8"), "*S-1-5-18:F", "Windows SYSTEM ACL grant is missing"),
     ((root / common_rel).read_text(encoding="utf-8"), "*S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
