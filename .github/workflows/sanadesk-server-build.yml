@@ -205,6 +205,26 @@ jobs:
             pause
             exit /b 11
           )
+          rem The ID service runs as LocalSystem. Remove inherited/old ACEs and
+          rem grant access only to SYSTEM and local Administrators.
+          icacls "id_ed25519" /reset >nul
+          if errorlevel 1 (
+            echo ERROR: Could not reset permissions on id_ed25519.
+            pause
+            exit /b 12
+          )
+          icacls "id_ed25519" /setowner *S-1-5-18 >nul
+          if errorlevel 1 (
+            echo ERROR: Could not set SYSTEM as owner of id_ed25519.
+            pause
+            exit /b 13
+          )
+          icacls "id_ed25519" /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F >nul
+          if errorlevel 1 (
+            echo ERROR: Could not secure permissions on id_ed25519.
+            pause
+            exit /b 14
+          )
           if not exist "logs" mkdir "logs"
 
           echo Removing any previous SanaDesk service registrations...
@@ -283,6 +303,29 @@ jobs:
           '@
           $installScript = $installScript.Replace('__SANADESK_SERVER_IP__', $env:SANADESK_SERVER_IP)
           Set-Content -LiteralPath (Join-Path $out 'Install-SanaDesk-Services.cmd') -Value $installScript -Encoding ascii
+
+          $keyReadme = @'
+          SanaDesk persistent server identity
+          ====================================
+
+          Place these two files in this folder before running Install-SanaDesk-Services.cmd:
+            id_ed25519
+            id_ed25519.pub
+
+          They must be the same original SanaDesk key pair used by the existing server.
+          The public file must match the key embedded in SanaDesk clients. The ID service
+          checks that the public key matches the private key and refuses to start if a
+          file is missing or the pair is different.
+
+          Keep a secure offline backup of BOTH files. For a replacement server, copy the
+          same two files into the new server folder. The peer database does not need to be
+          copied to preserve device IDs; SanaDesk derives each ID server-side from the
+          client's persistent public key.
+
+          Never commit id_ed25519 to GitHub or include it in a client installer. It is
+          the private server identity key. Restrict its file permissions and access.
+          '@
+          Set-Content -LiteralPath (Join-Path $out 'SanaDesk-SERVER-KEYS.txt') -Value $keyReadme -Encoding utf8
 
           $uninstallScript = @'
           @echo off
