@@ -60,7 +60,43 @@ patch_once(
 )
 
 common_rel = "src/common.rs"
-root_key_preflight = """pub fn validate_sanadesk_root_key_pair() -> ResultType<()> {
+root_key_preflight = """#[cfg(windows)]
+fn set_sanadesk_private_key_acl() -> ResultType<()> {
+    let apply = |args: &[&str]| -> ResultType<()> {
+        let output = std::process::Command::new("icacls.exe")
+            .arg("id_ed25519")
+            .args(args)
+            .output()
+            .context("Could not run icacls.exe to protect SanaDesk's server private key")?;
+        if !output.status.success() {
+            return Err(hbb_common::anyhow::anyhow!(
+                "icacls {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(())
+    };
+    apply(&["/reset"])?;
+    apply(&["/setowner", "*S-1-5-18"])?;
+    apply(&[
+        "/inheritance:r",
+        "/grant:r",
+        "*S-1-5-18:F",
+        "*S-1-5-32-544:F",
+    ])?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn set_sanadesk_private_key_acl() -> ResultType<()> {
+    Ok(())
+}
+
+pub fn validate_sanadesk_root_key_pair() -> ResultType<()> {
+    // Limit private-key access before reading or using it. The ID service runs
+    // as LocalSystem; elevated GUI preflight uses the same ACL policy.
+    set_sanadesk_private_key_acl()?;
     const EXPECTED_ROOT_PUBLIC_KEY: &str =
         "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=";
     let private_key_text = fs::read_to_string("id_ed25519")
@@ -461,6 +497,9 @@ checks = (
     (rv, "sanadesk_identity_signature: identity_signature.into()", "UDP/TCP response omits server assignment signature"),
     (rv, "load_sanadesk_root_key_pair()", "ID service startup does not use the shared root-key validator"),
     ((root / common_rel).read_text(encoding="utf-8"), "pub fn validate_sanadesk_root_key_pair()", "shared root-key preflight helper is missing"),
+    ((root / common_rel).read_text(encoding="utf-8"), "set_sanadesk_private_key_acl()?;", "server root private key is not protected before use"),
+    ((root / common_rel).read_text(encoding="utf-8"), "*S-1-5-18:F", "Windows SYSTEM ACL grant is missing"),
+    ((root / common_rel).read_text(encoding="utf-8"), "*S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
     ((root / "src/main.rs").read_text(encoding="utf-8"), "--sanadesk-key-check=[VALUE]", "headless root-key preflight CLI option is missing"),
     ((root / "src/main.rs").read_text(encoding="utf-8"), 'get_arg("sanadesk-key-check") == "verify"', "headless root-key preflight does not exit before starting listeners"),
     (rv, "stored_public_key.trim() != key", "server does not cross-check the public/private key pair"),
