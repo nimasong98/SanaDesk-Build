@@ -278,7 +278,7 @@ if mediator_text.count("use uuid::Uuid;") != 1:
     raise SystemExit("ERROR: expected one rendezvous mediator import anchor")
 mediator_text = mediator_text.replace(
     "use uuid::Uuid;",
-    "use uuid::Uuid;\nuse sodiumoxide::crypto::sign;",
+    "use uuid::Uuid;\nuse hbb_common::sodiumoxide::crypto::sign;",
     1,
 )
 if mediator_text.count("type Message = RendezvousMessage;") != 1:
@@ -390,7 +390,7 @@ patch_once(
         let secret_key = sign::SecretKey::from_slice(&secret_key_bytes)
             .ok_or_else(|| anyhow::anyhow!("Invalid SanaDesk device private key"))?;
         let uuid = hbb_common::get_uuid();
-        let nonce = sodiumoxide::randombytes::randombytes(32);
+        let nonce = hbb_common::sodiumoxide::randombytes::randombytes(32);
         let request_payload = sanadesk_registration_request_payload(&uuid, &pk, &nonce);
         let identity_proof = sign::sign(&request_payload, &secret_key);
         self.pending_registration = Some((nonce.clone(), uuid.clone(), pk.clone()));
@@ -422,6 +422,8 @@ checks = (
     (config, "Clearing legacy non-server ID", "legacy ID migration missing"),
     (config, "pub fn is_disable_change_id() -> bool {\n        true", "manual Change ID is not disabled"),
     (ipc, "Config::set_server_assigned_id(&v);", "Windows service sync loses server-assignment trust"),
+    (mediator, "use hbb_common::sodiumoxide::crypto::sign;", "client must use the sodiumoxide crate re-exported by hbb_common"),
+    (mediator, "hbb_common::sodiumoxide::randombytes::randombytes(32)", "client nonce source must use hbb_common's sodiumoxide re-export"),
     (mediator, "SanaDesk-Register-Request-v1", "client proof payload helper missing"),
     (mediator, "SanaDesk-Register-Response-v1", "client allocation response payload helper missing"),
     (mediator, "pending_registration: Option<(Vec<u8>, Vec<u8>, Vec<u8>)>", "pending nonce/identity binding missing"),
