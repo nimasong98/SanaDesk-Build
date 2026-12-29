@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - branding/sanadesk-full-branding
+      - feature/sanadesk-key-rotation-server
 
 permissions:
   contents: read
