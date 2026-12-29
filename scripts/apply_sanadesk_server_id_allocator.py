@@ -187,15 +187,14 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
         let Some(public_key) = sign::PublicKey::from_slice(&rk.pk) else {
             return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
         };
-        let Some(identity_proof) = sign::Signature::from_slice(&rk.sanadesk_identity_proof) else {
-            return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
-        };
+        // Client sends libsodium's signed-message format (signature || payload),
+        // not a detached Signature object. Verify the complete signed message.
         let expected_proof = Self::sanadesk_registration_request_payload(
             &rk.uuid,
             &rk.pk,
             &rk.sanadesk_nonce,
         );
-        match sign::verify(&identity_proof, &public_key) {
+        match sign::verify(&rk.sanadesk_identity_proof, &public_key) {
             Ok(verified) if verified == expected_proof => {}
             _ => {
                 log::warn!("Rejected SanaDesk RegisterPk without proof of device-key ownership from {}", addr);
@@ -371,7 +370,7 @@ checks = (
     (rv, "fn sanadesk_id_from_public_key", "deterministic server ID generator missing"),
     (rv, "SanaDesk-Register-Request-v1", "client proof domain separator missing"),
     (rv, "SanaDesk-Register-Response-v1", "server response signature domain separator missing"),
-    (rv, "sign::verify(&identity_proof, &public_key)", "server does not verify client PK ownership"),
+    (rv, "sign::verify(&rk.sanadesk_identity_proof, &public_key)", "server does not verify the complete signed client proof-of-possession message"),
     (rv, "sign::sign(&response_payload, server_secret_key)", "assignment is not signed with the persistent root private key"),
     (rv, "state.pk != rk.pk", "deterministic ID collision protection missing"),
     (rv, "self.check_ip_blocker(&ip, &id).await", "rate limiting must run before peer mutation"),
@@ -390,6 +389,8 @@ if any(token in rv for token in ("active_key", "SanaDeskActiveKey", "sanadesk_ep
     raise SystemExit("ERROR: operational key rotation remains in the ID server")
 if "fn get_server_sk(" in rv or "crate::common::gen_sk(" in rv:
     raise SystemExit("ERROR: upstream automatic root-key generation path remains reachable")
+if "Signature::from_slice(&rk.sanadesk_identity_proof)" in rv:
+    raise SystemExit("ERROR: RegisterPk proof is being parsed as a detached signature instead of a signed message")
 
 print("SUCCESS: SanaDesk stable-root ID protocol patched.")
 print(" - Only id_ed25519 and id_ed25519.pub define the persistent server identity.")
