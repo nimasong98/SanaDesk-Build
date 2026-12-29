@@ -59,6 +59,53 @@ patch_once(
   enum Result {""",
 )
 
+common_rel = "src/common.rs"
+root_key_preflight = """pub fn validate_sanadesk_root_key_pair() -> ResultType<()> {
+    const EXPECTED_ROOT_PUBLIC_KEY: &str =
+        "szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=";
+    let private_key_text = fs::read_to_string("id_ed25519")
+        .context("SanaDesk id_ed25519 private key is missing or unreadable")?;
+    let private_key_bytes = base64::decode(private_key_text.trim())
+        .context("SanaDesk id_ed25519 is not valid Base64")?;
+    let Some(secret_key) = sign::SecretKey::from_slice(&private_key_bytes) else {
+        return Err(hbb_common::anyhow::anyhow!("SanaDesk id_ed25519 is not a valid Ed25519 secret key"));
+    };
+    let derived_public_key = base64::encode(secret_key.public_key());
+    let stored_public_key = fs::read_to_string("id_ed25519.pub")
+        .context("SanaDesk id_ed25519.pub public key is missing or unreadable")?;
+    if stored_public_key.trim() != derived_public_key {
+        return Err(hbb_common::anyhow::anyhow!("SanaDesk id_ed25519.pub does not match id_ed25519"));
+    }
+    if derived_public_key != EXPECTED_ROOT_PUBLIC_KEY {
+        return Err(hbb_common::anyhow::anyhow!("SanaDesk root public key does not match the key embedded in clients"));
+    }
+    Ok(())
+}
+
+"""
+patch_once(
+    common_rel,
+    "pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {",
+    root_key_preflight + "pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {",
+)
+patch_once(
+    "src/main.rs",
+    "        -k, --key=[KEY] 'Only allow the client with the same key'",
+    "        -k, --key=[KEY] 'Only allow the client with the same key'\n        --sanadesk-key-check=[VALUE] 'Validate the existing SanaDesk root-key pair and exit'",
+)
+patch_once(
+    "src/main.rs",
+    '''    init_args(&args, "hbbs", "RustDesk ID/Rendezvous Server");
+    let port = get_arg_or("port", RENDEZVOUS_PORT.to_string()).parse::<i32>()?;''',
+    '''    init_args(&args, "hbbs", "RustDesk ID/Rendezvous Server");
+    if get_arg("sanadesk-key-check") == "verify" {
+        hbbs::common::validate_sanadesk_root_key_pair()?;
+        println!("SanaDesk root key pair is valid and matches the client-pinned public key.");
+        return Ok(());
+    }
+    let port = get_arg_or("port", RENDEZVOUS_PORT.to_string()).parse::<i32>()?;''',
+)
+
 rv_rel = "src/rendezvous_server.rs"
 # A missing or mismatched key pair must stop the ID server. Never silently
 # generate a new identity on a fresh machine or when the key was not copied.
