@@ -2,6 +2,7 @@
 """Add ordered SanaDesk domain-first/IP-backup transport handling to the pinned RustDesk client."""
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -11,11 +12,14 @@ if len(sys.argv) != 2:
 root = Path(sys.argv[1]).resolve()
 
 PRIMARY_ID = "9950.sanacosoft.ir:9950"
-BACKUP_ID = "37.255.254.139:9950"
 PRIMARY_NAT = "9949.sanacosoft.ir:9949"
-BACKUP_NAT = "37.255.254.139:9949"
 PRIMARY_RELAY = "9951.sanacosoft.ir:9951"
-BACKUP_RELAY = "37.255.254.139:9951"
+BACKUP_HOST = os.environ.get("SANADESK_SERVER_IP", "37.255.254.139").strip()
+if not BACKUP_HOST or len(BACKUP_HOST) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", BACKUP_HOST):
+    raise SystemExit(f"Invalid SANADESK_SERVER_IP backup endpoint: {BACKUP_HOST!r}")
+BACKUP_ID = f"{BACKUP_HOST}:9950"
+BACKUP_NAT = f"{BACKUP_HOST}:9949"
+BACKUP_RELAY = f"{BACKUP_HOST}:9951"
 
 
 def patch_once(rel: str, old: str, new: str) -> None:
