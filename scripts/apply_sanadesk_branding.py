@@ -418,6 +418,34 @@ replace_exact(
 """,
 )
 
+# Verify the fixed endpoint policy is the only rendezvous selection path after patching.
+endpoint_config = read_text("libs/hbb_common/src/config.rs")
+required_endpoint_methods = (
+    """pub fn get_rendezvous_server() -> String {
+        RENDEZVOUS_SERVERS
+            .first()
+            .map(|server| server.to_string())
+            .unwrap_or_default()
+    }""",
+    """pub fn get_rendezvous_servers() -> Vec<String> {
+        RENDEZVOUS_SERVERS.iter().map(|server| server.to_string()).collect()
+    }""",
+)
+for required in required_endpoint_methods:
+    if required not in endpoint_config:
+        raise SystemExit("ERROR: SanaDesk fixed DNS endpoint resolver was not installed")
+endpoint_methods = endpoint_config[
+    endpoint_config.find("pub fn get_rendezvous_server()"):
+    endpoint_config.find("pub fn reset_online()")
+]
+for obsolete in (
+    "EXE_RENDEZVOUS_SERVER.read().unwrap().clone()",
+    'Self::get_option("custom-rendezvous-server")',
+    "CONFIG2.read().unwrap().rendezvous_server.clone()",
+):
+    if obsolete in endpoint_methods:
+        raise SystemExit(f"ERROR: legacy custom or cached endpoint override remains active: {obsolete}")
+
 # Prevent a typed peer ID such as "<id>@other-server?key=..." from overriding
 # the server selected for this SanaDesk build. Both x86 Sciter and x64 Flutter use
 # this Rust connection parser.
