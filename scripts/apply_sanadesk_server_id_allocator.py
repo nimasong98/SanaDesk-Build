@@ -72,14 +72,19 @@ patch_once(
         {{
             bail!("SanaDesk requires id_ed25519 and id_ed25519.pub beside SanaDesk-ID.exe; refusing to generate a replacement identity");
         }}
-        let (key, sk) = Self::get_server_sk("-")?;
+        // Load the existing private key directly. Do not call get_server_sk/gen_sk:
+        // upstream gen_sk() creates a new key pair when the private file is absent.
+        let private_key_text = std::fs::read_to_string("id_ed25519")?;
+        let private_key_bytes = base64::decode(private_key_text.trim())?;
+        let Some(server_secret_key) = sign::SecretKey::from_slice(&private_key_bytes) else {{
+            bail!("SanaDesk id_ed25519 is not a valid Ed25519 secret key");
+        }};
+        let key = base64::encode(server_secret_key.public_key());
         let stored_public_key = std::fs::read_to_string("id_ed25519.pub")?;
         if stored_public_key.trim() != key || key != "{ROOT_PUBLIC_KEY}" {{
             bail!("SanaDesk root key pair does not match the public key pinned in the clients");
         }}
-        if sk.is_none() {{
-            bail!("SanaDesk root private key is unavailable");
-        }}''',
+        let sk = Some(server_secret_key);''',
 )
 
 registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u8], pk: &[u8], nonce: &[u8]) -> Vec<u8> {
