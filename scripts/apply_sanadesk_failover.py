@@ -359,7 +359,7 @@ patch_once(
     '''        let relay_server = check_port(relay_server, RELAY_PORT);
         let mut relay_candidates = vec![relay_server.clone()];
         if relay_server.eq_ignore_ascii_case("9951.sanacosoft.ir:9951") {
-            relay_candidates.push("37.255.254.139:9951".to_owned());
+            relay_candidates.push("{BACKUP_RELAY}".to_owned());
         }
         let mut last_error: Option<hbb_common::anyhow::Error> = None;
         for endpoint in relay_candidates {
@@ -393,7 +393,7 @@ patch_once(
             log::info!("Connected to SanaDesk relay endpoint {}", endpoint);
             return Ok(conn);
         }
-        Err(last_error.unwrap_or_else(|| anyhow!("All SanaDesk relay endpoints failed")))''',
+        Err(last_error.unwrap_or_else(|| anyhow!("All SanaDesk relay endpoints failed")))'''.replace("{BACKUP_RELAY}", BACKUP_RELAY),
 )
 
 # The rendezvous request used to retry three times against exactly one endpoint.
