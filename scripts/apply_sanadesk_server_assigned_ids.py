@@ -288,7 +288,7 @@ fn sanadesk_registration_response_payload(
     let mut payload = b"SanaDesk-Register-Response-v1\0".to_vec();
     for part in [id.as_bytes(), uuid, pk, nonce] {
         payload.extend_from_slice(&(part.len() as u32).to_le_bytes());
-        payload
+        payload.extend_from_slice(part);
     }
     payload
 }
