@@ -320,7 +320,10 @@ jobs:
           Keep a secure offline backup of BOTH files. For a replacement server, copy the
           same two files into the new server folder. The peer database does not need to be
           copied to preserve device IDs; SanaDesk derives each ID server-side from the
-          client's persistent public key.
+          client's persistent public key. IDs remain stable after registration with this scheme.
+          Clients upgrading from an earlier build that generated IDs locally will receive a new
+          16-character server-issued ID on first registration. That new ID remains stable across
+          server moves as long as the client's persistent key pair is retained.
 
           Never commit id_ed25519 to GitHub or include it in a client installer. It is
           the private server identity key. Restrict its file permissions and access.
