@@ -310,10 +310,7 @@ if "fn get_server_dashboard()" not in desktop:
         .map_err(|e| format!(\"Could not read the existing SanaDesk public key: {}\", e))?;
     const EXPECTED_ROOT_PUBLIC_KEY: &str =
         \"szSFCIbNPOTva22j1162DKbvJjk1kRiWMq4U3jBhKNU=\";
-    if public_key.trim() != EXPECTED_ROOT_PUBLIC_KEY {
-        return Err(\"The existing server public key does not match the key embedded in SanaDesk clients. Existing services were left untouched.\".to_owned());
-    }
-    fs::create_dir_all(root.join(\"logs\")).map_err(|e| e.to_string())?;
+    if public_key.trim() != EXPECTED_ROOT_PUBLIC_KEY {\n        return Err(\"The existing server public key does not match the key embedded in SanaDesk clients. Existing services were left untouched.\".to_owned());\n    }\n    // Validate the private/public pair through the ID binary before removing\n    // any existing services. The check mode exits before opening listeners.\n    let key_check = Command::new(root.join(\"bin\").join(\"SanaDesk-ID.exe\"))\n        .creation_flags(0x08000000)\n        .arg(\"--sanadesk-key-check=verify\")\n        .current_dir(&root)\n        .output()\n        .map_err(|e| format!(\"Could not validate SanaDesk root-key pair: {}\", e))?;\n    if !key_check.status.success() {\n        let detail = format!(\"{}{}\", String::from_utf8_lossy(&key_check.stdout), String::from_utf8_lossy(&key_check.stderr));\n        return Err(format!(\"SanaDesk root-key pair validation failed; existing services were left untouched: {}\", detail.trim()));\n    }\n    fs::create_dir_all(root.join(\"logs\")).map_err(|e| e.to_string())?;
     // The ID server verifies the private key against this pinned public key
     // before binding. Do not remove current services until this preflight passes.
     remove_service(\"SanaDesk-ID\")?;
@@ -397,6 +394,8 @@ if (
     or 'fs::read_to_string(root.join("id_ed25519.pub"))' not in install_section
     or 'EXPECTED_ROOT_PUBLIC_KEY' not in install_section
     or 'public_key.trim() != EXPECTED_ROOT_PUBLIC_KEY' not in install_section
+    or '--sanadesk-key-check=verify' not in install_section
+    or 'existing services were left untouched' not in install_section
 ):
     raise SystemExit("Dashboard service repair must validate the existing root-key files and pinned public key before removing current services.")
 
