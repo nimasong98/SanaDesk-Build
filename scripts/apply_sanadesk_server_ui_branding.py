@@ -94,6 +94,8 @@ impl IDesktopService for WindowsDesktopService {
         call(
             [
                 "echo.",
+                "bin\\SanaDesk-ID.exe --sanadesk-key-check=verify",
+                "if errorlevel 1 exit /b 13",
                 "%nssm% stop SanaDesk-ID",
                 "%nssm% remove SanaDesk-ID confirm",
                 "%nssm% stop SanaDesk-Relay",
@@ -213,6 +215,8 @@ fn service_status(name: &str) -> String {
 }
 '''
 write("ui/src/adapter/service/windows.rs", windows_service)
+if '"bin\\\\SanaDesk-ID.exe --sanadesk-key-check=verify"' not in windows_service:
+    raise SystemExit("Tauri Start/Repair path must verify the stable root-key pair before removing existing services.")
 
 run_cmd = r'''@echo off
 setlocal EnableExtensions EnableDelayedExpansion
