@@ -187,9 +187,8 @@ required = [
     "RENDEZVOUS_PORT: i32 = 9950",
     "RELAY_PORT: i32 = 9951",
     "WS_RENDEZVOUS_PORT: i32 = 9952",
+    # These accessor methods are replaced and validated by apply_sanadesk_branding.py.
     "WS_RELAY_PORT: i32 = 9953",
-    "pub fn get_rendezvous_server() -> String {\n        RENDEZVOUS_SERVERS.first().copied().unwrap_or(\"\").to_owned()\n    }",
-    "pub fn get_rendezvous_servers() -> Vec<String> {\n        RENDEZVOUS_SERVERS.iter().map(|server| server.to_string()).collect()\n    }",
     'RwLock::new("SanaDesk".to_owned())',
 ]
 missing = [item for item in required if item not in config]
