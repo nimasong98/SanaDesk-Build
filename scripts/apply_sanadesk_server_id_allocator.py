@@ -162,6 +162,39 @@ patch_once(
 # The original helper silently generated a replacement root key when the file
 # was absent. It is now unreachable and removed to avoid dead code/warnings.
 patch_once(
+    "src/relay_server.rs",
+    """fn get_server_sk(key: &str) -> ResultType<String> {
+    let mut key = key.to_owned();
+    if let Ok(sk) = base64::decode(&key) {
+        if sk.len() == sign::SECRETKEYBYTES {
+            log::info!("The key is a crypto private key");
+            key = base64::encode(&sk[(sign::SECRETKEYBYTES / 2)..]);
+        }
+    }
+
+    if key == "-" || key == "_" {
+        let (pk, _) = crate::common::gen_sk(300)?;
+        key = pk;
+    }
+
+    if !key.is_empty() {
+        log::info!("Key: {}", key);
+    }
+
+    Ok(key)
+}
+
+""",
+    """fn get_server_sk(_key: &str) -> ResultType<String> {
+    // Relay and ID share exactly the same persistent SanaDesk root identity.
+    // Never invoke upstream gen_sk(), which creates a key if the file is absent.
+    let (public_key, _secret_key) = crate::common::load_sanadesk_root_key_pair()?;
+    Ok(public_key)
+}
+
+""",
+)
+patch_once(
     rv_rel,
     """    #[inline]
     fn get_server_sk(key: &str) -> ResultType<(String, Option<sign::SecretKey>)> {
@@ -525,6 +558,9 @@ if any(token in rv for token in ("active_key", "SanaDeskActiveKey", "sanadesk_ep
     raise SystemExit("ERROR: operational key rotation remains in the ID server")
 if "fn get_server_sk(" in rv or "crate::common::gen_sk(" in rv:
     raise SystemExit("ERROR: upstream automatic root-key generation path remains reachable")
+relay = (root / "src/relay_server.rs").read_text(encoding="utf-8")
+if "crate::common::gen_sk(" in relay or "crate::common::load_sanadesk_root_key_pair()" not in relay:
+    raise SystemExit("ERROR: Relay still generates its own server key instead of using the persistent SanaDesk root key")
 if "Signature::from_slice(&rk.sanadesk_identity_proof)" in rv:
     raise SystemExit("ERROR: RegisterPk proof is being parsed as a detached signature instead of a signed message")
 
