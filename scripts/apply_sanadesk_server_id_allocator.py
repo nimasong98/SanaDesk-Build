@@ -287,7 +287,9 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(
         // Reject stale signed packets even after the in-memory cache expires;
         // the nonce cache blocks duplicate delivery inside the accepted time window.
         if clock_skew > 600 {
-            return (register_pk_response::Result::UUID_MISMATCH, String::new(), Vec::new(), Vec::new());
+            // A clock problem is not an identity mismatch; do not make the client
+            // discard its already-issued ID while it retries registration.
+            return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
         }
         let Some(public_key) = sign::PublicKey::from_slice(&rk.pk) else {
             return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
@@ -304,7 +306,7 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(
             Ok(verified) if verified == expected_proof => {}
             _ => {
                 log::warn!("Rejected SanaDesk RegisterPk without proof of device-key ownership from {}", addr);
-                return (register_pk_response::Result::UUID_MISMATCH, String::new(), Vec::new(), Vec::new());
+                return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
             }
         }
 
@@ -491,6 +493,7 @@ checks = (
     (rv, "SanaDesk-Register-Request-v1", "client proof domain separator missing"),
     (rv, "SANADESK_REGISTRATION_NONCES", "server replay cache missing"),
     (rv, "clock_skew > 600", "server replay timestamp window missing"),
+    (rv, "clock_skew > 600 {\n            // A clock problem is not an identity mismatch", "clock skew must not clear an already assigned client ID"),
     (rv, "SanaDesk-Register-Response-v1", "server response signature domain separator missing"),
     (rv, "sign::verify(&rk.sanadesk_identity_proof, &public_key)", "server does not verify the complete signed client proof-of-possession message"),
     (rv, "sign::sign(&response_payload, server_secret_key)", "assignment is not signed with the persistent root private key"),
