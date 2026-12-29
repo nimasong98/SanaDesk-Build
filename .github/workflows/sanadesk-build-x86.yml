@@ -11,6 +11,7 @@ on:
       - 'branding-assets/**'
       - 'scripts/apply_sanadesk_x86_ui_fixes.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
+      - 'scripts/apply_sanadesk_online_update.py'
       - 'packaging/SanaDesk-x86.iss'
       - '.github/workflows/sanadesk-build-x86.yml'
   workflow_dispatch:
@@ -141,6 +142,11 @@ jobs:
           python ..\scripts\apply_sanadesk_x86_ui_fixes.py .
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk x86 Sciter theme patch failed' }
 
+          python -m py_compile ..\scripts\apply_sanadesk_online_update.py
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk online updater patch script has a Python syntax error' }
+          python ..\scripts\apply_sanadesk_online_update.py .
+          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk online updater source patch failed' }
+
           python res\inline-sciter.py
           if ($LASTEXITCODE -ne 0) { throw 'Failed to generate the inline Sciter UI source' }
           $inline = 'src\ui\inline.rs'
@@ -264,9 +270,9 @@ jobs:
 
           $out = Join-Path $env:GITHUB_WORKSPACE 'SanaDesk-Windows-x86'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item -LiteralPath $packer -Destination (Join-Path $out 'SanaDesk-1.5.5-x86-Portable.exe') -Force
+          Copy-Item -LiteralPath $packer -Destination (Join-Path $out 'SanaDesk-1.5.6-x86-Portable.exe') -Force
 
-          $portableZip = Join-Path $out 'SanaDesk-1.5.5-x86-Portable.zip'
+          $portableZip = Join-Path $out 'SanaDesk-1.5.6-x86-Portable.zip'
           Compress-Archive -Path 'Release\*' -DestinationPath $portableZip -CompressionLevel Optimal -Force
           if (-not (Test-Path -LiteralPath $portableZip)) { throw 'Portable ZIP was not created' }
 
@@ -281,7 +287,7 @@ jobs:
 
           @(
             'Product: SanaDesk'
-            'Version: 1.5.5'
+            'Version: 1.5.6'
             'Architecture: x86 / i686-pc-windows-msvc'
             'UI: Sciter legacy interface (not Flutter)'
             "Server ID: $($env:SANADESK_SERVER_IP):9950"
