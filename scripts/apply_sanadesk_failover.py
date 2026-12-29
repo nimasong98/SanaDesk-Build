@@ -604,18 +604,21 @@ patch_once(
                 let up_cloned = udp_port.clone();
                 let socket_cloned = socket.clone();
                 let mut server_addrs = vec![addr];
-                let udp_ip_backup = SocketAddr::from(([37, 255, 254, 139], 9950));
                 if rendezvous_server.eq_ignore_ascii_case("9950.sanacosoft.ir:9950")
                     && socket.local_addr().map(|local| local.is_ipv4()).unwrap_or(false)
-                    && !server_addrs.contains(&udp_ip_backup)
                 {
-                    server_addrs.push(udp_ip_backup);
+                    if let Ok(backup_ip) = "{BACKUP_HOST}".parse::<std::net::Ipv4Addr>() {
+                        let udp_ip_backup = SocketAddr::from((backup_ip, 9950));
+                        if !server_addrs.contains(&udp_ip_backup) {
+                            server_addrs.push(udp_ip_backup);
+                        }
+                    }
                 }
                 let func = async move {
                     allow_err!(test_udp_uat(socket_cloned, server_addrs, up_cloned, stop_udp_rx).await);
                 };
                 tokio::spawn(func);
-                (Some(socket), Some(udp_port))''',
+                (Some(socket), Some(udp_port))'''.replace("{BACKUP_HOST}", BACKUP_HOST),
 )
 patch_once(
     client_rel,
@@ -689,9 +692,9 @@ patch_once(
                         last_send_time = Instant::now();
                     }''',
     '''                    if elapsed >= retry_interval {
-                        if !backup_started && start.elapsed() >= Duration::from_millis(60) {
+                        if !backup_started && server_addrs.len() > 1 && start.elapsed() >= Duration::from_millis(60) {
                             backup_started = true;
-                            log::info!("SanaDesk primary UDP endpoint {} has not answered; probing IP backup {}", primary_addr, server_addrs[1]);
+                            log::info!("SanaDesk primary UDP endpoint {} has not answered; probing configured UDP backup {}", primary_addr, server_addrs.get(1).map(|addr| addr.to_string()).unwrap_or_else(|| "not configured".to_owned()));
                         }
                         // Preserve primary-first ordering, then retry both destinations
                         // after the IP backup has been activated.
@@ -948,7 +951,7 @@ checks = (
     (client, "Refusing to downgrade the rendezvous transport", "rendezvous TLS/key verification can silently downgrade to IP transport"),
     (client, "Refusing to downgrade relay WebSocket TLS", "relay TLS/key verification can silently downgrade to IP transport"),
     (client, "UDP NAT probe could not follow the selected rendezvous backup", "UDP probe is not rebound after ID endpoint failover"),
-    (client, "probing IP backup", "UDP NAT probe does not independently test the IP backup"),
+    (client, "probing configured UDP backup", "UDP NAT probe does not independently test the configured backup"),
     (client, "recv_from(&mut buf[..])", "UDP NAT responses are not associated with their actual remote endpoint"),
     (websocket, "9952.sanacosoft.ir", "WebSocket ID service hostname mapping missing"),
     (websocket, "9953.sanacosoft.ir", "WebSocket relay service hostname mapping missing"),
@@ -957,6 +960,9 @@ checks = (
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
     raise SystemExit("ERROR: SanaDesk endpoint failover validation failed: " + "; ".join(missing))
+
+if "[37, 255, 254, 139]" in client:
+    raise SystemExit("ERROR: fixed legacy IPv4 NAT fallback remains in failover client")
 
 # Keep the patch version pinned to the reviewed client and submodule revisions.
 print("SUCCESS: SanaDesk domain-first/IP-backup endpoint patch validated.")
