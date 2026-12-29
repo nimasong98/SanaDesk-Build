@@ -80,6 +80,55 @@ if replacements != 1:
     raise SystemExit(f"ERROR: expected one get_key resolver in src/common.rs, found {replacements}")
 common_path.write_text(common_text, encoding="utf-8", newline="")
 print("PATCHED: src/common.rs (force the pinned SanaDesk public key)")
+
+# The open-source SanaDesk ID/Relay server does not expose RustDesk's Pro HTTP
+# API. Never silently send account, address-book or audit requests to admin.rustdesk.com
+# or to an inferred HTTP port beside the ID server. An explicitly configured,
+# non-public API endpoint is still supported.
+common_text = common_path.read_text(encoding="utf-8")
+new_api_resolver = """fn get_api_server_(api: String, _custom: String) -> String {
+    #[cfg(windows)]
+    if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
+        if !lic.api.is_empty() && !is_public(&lic.api) {
+            return lic.api.clone();
+        }
+    }
+    if !api.is_empty() && !is_public(&api) {
+        return api;
+    }
+    String::new()
+}
+"""
+common_text, api_replacements = re.subn(
+    r"fn get_api_server_\(api: String, custom: String\) -> String \{.*?\n\}\n",
+    new_api_resolver + "\n",
+    common_text,
+    count=1,
+    flags=re.S,
+)
+if api_replacements != 1:
+    raise SystemExit(f"ERROR: could not isolate the RustDesk API fallback resolver: {api_replacements}")
+old_public_server = """pub fn using_public_server() -> bool {
+    crate::get_custom_rendezvous_server(get_option("custom-rendezvous-server")).is_empty()
+}"""
+if common_text.count(old_public_server) != 1:
+    raise SystemExit("ERROR: expected one public-server detection function")
+common_text = common_text.replace(
+    old_public_server,
+    """pub fn using_public_server() -> bool {
+    false
+}""",
+    1,
+)
+common_path.write_text(common_text, encoding="utf-8", newline="")
+api_start = common_text.find("fn get_api_server_")
+api_end = common_text.find("pub fn is_public", api_start)
+api_body = common_text[api_start:api_end]
+if api_start < 0 or api_end < 0 or "admin.rustdesk.com" in api_body or "increase_port" in api_body:
+    raise SystemExit("ERROR: RustDesk public API fallback or inferred ID-server API port remains active")
+if 'pub fn using_public_server() -> bool {\n    false\n}' not in common_text:
+    raise SystemExit("ERROR: SanaDesk is still classified as using the public RustDesk server")
+print("PATCHED: src/common.rs (disable implicit RustDesk Pro API/public-server fallback)")
 # Windows resource metadata is handled by the branding phase.
 for rel, old, new in (
     ("Cargo.toml", 'ProductName = "RustDesk"', 'ProductName = "SanaDesk"'),
