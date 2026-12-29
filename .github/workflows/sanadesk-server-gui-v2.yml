@@ -9,6 +9,10 @@ on:
         description: 'Stable Relay DNS hostname (recommended) or IP advertised by the ID server'
         required: true
         default: '9951.sanacosoft.ir'
+      id_backup_ip:
+        description: 'Optional IPv4 fallback for ID/NAT when the primary DNS endpoint cannot be reached'
+        required: true
+        default: '37.255.254.139'
   push:
     branches:
       - feature/sanadesk-upstream-server-gui-v2
@@ -33,7 +37,8 @@ concurrency:
 env:
   SERVER_COMMIT: 691a45e851f68fd7144d5936990a7f7eab9278b4
   HBB_COMMON_COMMIT: 69cea8dafee147848ae88702029f4bf7df7224c3
-  SANADESK_SERVER_IP: ${{ github.event.inputs.server_ip || '9951.sanacosoft.ir' }}
+  SANADESK_SERVER_IP: ${{ github.event.inputs.id_backup_ip || '37.255.254.139' }}
+  SANADESK_RELAY_HOST: ${{ github.event.inputs.server_ip || '9951.sanacosoft.ir' }}
 
 jobs:
   build:
@@ -114,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python scripts\apply_sanadesk_server_ui_branding.py server-source --server-ip $env:SANADESK_SERVER_IP
+          python scripts\apply_sanadesk_server_ui_branding.py server-source --server-ip $env:SANADESK_RELAY_HOST
           if ($LASTEXITCODE -ne 0) { throw 'Upstream SanaDesk UI branding patch failed' }
           python scripts\prepare_sanadesk_server_ui_icons.py branding-assets\SanaDesk-Icon-384.png.b64 server-source\ui\icons
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk Tauri icon generation failed' }
@@ -234,7 +239,7 @@ jobs:
             throw "SanaDesk service runner was not generated: $runCmdSource"
           }
           $runCmdText = [System.IO.File]::ReadAllText($runCmdSource)
-          $relayEndpoint = "-r " + $env:SANADESK_SERVER_IP + ":9951"
+          $relayEndpoint = "-r " + $env:SANADESK_RELAY_HOST + ":9951"
           foreach ($required in @(
             'SanaDesk-ID',
             'SanaDesk-Relay',
