@@ -79,6 +79,7 @@ patch_once(
             return;
         }
         config.id = id.into();
+        config.enc_id.clear();
         config.id_assigned_by_server = false;
         config.key_confirmed = false;
         config.keys_confirmed = Default::default();
@@ -92,6 +93,7 @@ patch_once(
             return;
         }
         config.id = id.into();
+        config.enc_id.clear();
         config.id_assigned_by_server = true;
         config.key_confirmed = false;
         config.keys_confirmed = Default::default();
