@@ -545,7 +545,7 @@ checks = (
     ((root / common_rel).read_text(encoding="utf-8"), "*S-1-5-32-544:F", "Windows Administrators ACL grant is missing"),
     ((root / "src/main.rs").read_text(encoding="utf-8"), "--sanadesk-key-check=[VALUE]", "headless root-key preflight CLI option is missing"),
     ((root / "src/main.rs").read_text(encoding="utf-8"), 'get_arg("sanadesk-key-check") == "verify"', "headless root-key preflight does not exit before starting listeners"),
-    (rv, "stored_public_key.trim() != key", "server does not cross-check the public/private key pair"),
+    ((root / common_rel).read_text(encoding="utf-8"), "stored_public_key.trim() != derived_public_key", "server does not cross-check the public/private key pair"),
 )
 missing = [message for source, needle, message in checks if needle not in source]
 if missing:
