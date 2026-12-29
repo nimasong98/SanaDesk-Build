@@ -7,7 +7,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("server_source", type=Path)
-parser.add_argument("--server-ip", default="37.255.254.139")
+parser.add_argument("--server-ip", default="9951.sanacosoft.ir", help="Stable Relay DNS hostname or IP advertised by the ID server")
 args = parser.parse_args()
 root = args.server_source.resolve()
 host = args.server_ip.strip()
