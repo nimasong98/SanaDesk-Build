@@ -116,13 +116,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
           $env:VCPKG_ROOT = $vcpkgRoot
           $env:VCPKG_DEFAULT_TRIPLET = 'x86-windows-static'
-          $env:VCPKG_DEFAULT_HOST_TRIPLET = 'x86-windows-static'
+          $env:VCPKG_DEFAULT_HOST_TRIPLET = 'x64-windows-static'
           $env:VCPKG_INSTALLED_ROOT = Join-Path $vcpkgRoot 'installed'
           "VCPKG_ROOT=$vcpkgRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VCPKG_DEFAULT_TRIPLET=x86-windows-static" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "VCPKG_DEFAULT_HOST_TRIPLET=x86-windows-static" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "VCPKG_INSTALLED_ROOT=$env:VCPKG_INSTALLED_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          & (Join-Path $vcpkgRoot 'vcpkg.exe') install --triplet x86-windows-static --host-triplet x86-windows-static --x-manifest-root="$env:GITHUB_WORKSPACE\source" --x-install-root="$vcpkgRoot\installed"
+          & (Join-Path $vcpkgRoot 'vcpkg.exe') install --triplet x86-windows-static --host-triplet x64-windows-static --x-manifest-root="$env:GITHUB_WORKSPACE\source" --x-install-root="$vcpkgRoot\installed"
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg x86 native dependency installation failed' }
 
       - name: Apply SanaDesk defaults and x86 Sciter UI
