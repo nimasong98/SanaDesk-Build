@@ -225,6 +225,15 @@ jobs:
             pause
             exit /b 14
           )
+          rem Verify the private key derives the pinned public key before touching
+          rem any existing Windows service. This command exits without binding ports.
+          "SanaDesk-ID.exe" --sanadesk-key-check=verify
+          if errorlevel 1 (
+            echo ERROR: SanaDesk root-key pair validation failed.
+            echo Existing service registrations have not been changed.
+            pause
+            exit /b 15
+          )
           if not exist "logs" mkdir "logs"
 
           echo Removing any previous SanaDesk service registrations...
