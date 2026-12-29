@@ -11,7 +11,6 @@ on:
       - 'branding-assets/**'
       - 'scripts/apply_sanadesk_x86_ui_fixes.py'
       - 'scripts/apply_sanadesk_server_assigned_ids.py'
-      - 'scripts/apply_sanadesk_key_rotation.py'
       - 'packaging/SanaDesk-x86.iss'
       - '.github/workflows/sanadesk-build-x86.yml'
   workflow_dispatch:
@@ -135,12 +134,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk domain-first endpoint failover patch failed' }
           python ..\scripts\apply_sanadesk_branding.py .
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk icon and UI branding patch failed' }
-          python -m py_compile ..\scripts\apply_sanadesk_server_assigned_ids.py ..\scripts\apply_sanadesk_key_rotation.py ..\scripts\apply_sanadesk_failover.py
-          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID or key-rotation patch script has a Python syntax error' }
+          python -m py_compile ..\scripts\apply_sanadesk_server_assigned_ids.py ..\scripts\apply_sanadesk_failover.py
+          if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID patch script has a Python syntax error' }
           python ..\scripts\apply_sanadesk_server_assigned_ids.py .
           if ($LASTEXITCODE -ne 0) { throw 'Server-assigned ID client patch failed' }
-          python ..\scripts\apply_sanadesk_key_rotation.py .
-          if ($LASTEXITCODE -ne 0) { throw 'SanaDesk operational-key rotation client patch failed' }
           python ..\scripts\apply_sanadesk_x86_ui_fixes.py .
           if ($LASTEXITCODE -ne 0) { throw 'SanaDesk x86 Sciter theme patch failed' }
 
