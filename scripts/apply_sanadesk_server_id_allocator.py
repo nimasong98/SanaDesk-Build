@@ -42,6 +42,8 @@ patch_once(
   bool no_register_device = 5;
   bytes sanadesk_nonce = 6;
   bytes sanadesk_identity_proof = 7;
+  // Signed Unix timestamp bounds the lifetime of a captured registration packet.
+  uint64 sanadesk_issued_at = 8;
 }""",
 )
 patch_once(
@@ -123,12 +125,30 @@ patch_once(
     "",
 )
 
-registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u8], pk: &[u8], nonce: &[u8]) -> Vec<u8> {
+# Bound, short-lived nonce cache prevents the same signed UDP RegisterPk
+# packet from being replayed to move a peer's recorded address.
+patch_once(
+    rv_rel,
+    """static PUNCH_REQS: Lazy<TokioMutex<VecDeque<PunchReqEntry>>> = Lazy::new(|| TokioMutex::new(VecDeque::new()));""",
+    """static PUNCH_REQS: Lazy<TokioMutex<VecDeque<PunchReqEntry>>> = Lazy::new(|| TokioMutex::new(VecDeque::new()));
+static SANADESK_REGISTRATION_NONCES: Lazy<TokioMutex<HashMap<Vec<u8>, Instant>>> =
+    Lazy::new(|| TokioMutex::new(HashMap::new()));
+const SANADESK_NONCE_TTL_SECS: u64 = 900;
+const SANADESK_NONCE_CACHE_CAP: usize = 65_536;""",
+)
+
+registration_helper = r'''    fn sanadesk_registration_request_payload(
+        uuid: &[u8],
+        pk: &[u8],
+        nonce: &[u8],
+        issued_at: u64,
+    ) -> Vec<u8> {
         let mut payload = b"SanaDesk-Register-Request-v1\0".to_vec();
         for part in [uuid, pk, nonce] {
             payload.extend_from_slice(&(part.len() as u32).to_le_bytes());
             payload.extend_from_slice(part);
         }
+        payload.extend_from_slice(&issued_at.to_le_bytes());
         payload
     }
 
@@ -137,12 +157,14 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
         uuid: &[u8],
         pk: &[u8],
         nonce: &[u8],
+        issued_at: u64,
     ) -> Vec<u8> {
         let mut payload = b"SanaDesk-Register-Response-v1\0".to_vec();
         for part in [id.as_bytes(), uuid, pk, nonce] {
             payload.extend_from_slice(&(part.len() as u32).to_le_bytes());
             payload.extend_from_slice(part);
         }
+        payload.extend_from_slice(&issued_at.to_le_bytes());
         payload
     }
 
@@ -181,8 +203,23 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
             || rk.uuid.len() > 128
             || rk.pk.len() != sign::PUBLICKEYBYTES
             || rk.sanadesk_nonce.len() != 32
+            || rk.sanadesk_issued_at == 0
         {
             return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_secs())
+            .unwrap_or_default();
+        let clock_skew = if now >= rk.sanadesk_issued_at {
+            now - rk.sanadesk_issued_at
+        } else {
+            rk.sanadesk_issued_at - now
+        };
+        // Require a recent timestamp so a captured signed request cannot be
+        // replayed after its nonce-cache entry expires or the server restarts.
+        if clock_skew > 600 {
+            return (register_pk_response::Result::UUID_MISMATCH, String::new(), Vec::new(), Vec::new());
         }
         let Some(public_key) = sign::PublicKey::from_slice(&rk.pk) else {
             return (register_pk_response::Result::SERVER_ERROR, String::new(), Vec::new(), Vec::new());
@@ -193,6 +230,7 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
             &rk.uuid,
             &rk.pk,
             &rk.sanadesk_nonce,
+            rk.sanadesk_issued_at,
         );
         match sign::verify(&rk.sanadesk_identity_proof, &public_key) {
             Ok(verified) if verified == expected_proof => {}
@@ -200,6 +238,18 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
                 log::warn!("Rejected SanaDesk RegisterPk without proof of device-key ownership from {}", addr);
                 return (register_pk_response::Result::UUID_MISMATCH, String::new(), Vec::new(), Vec::new());
             }
+        }
+
+        // Reject a repeated nonce for the lifetime of the signed request.
+        // Entries are bounded and expire before the request timestamp becomes stale.
+        let nonce = rk.sanadesk_nonce.to_vec();
+        {
+            let mut used_nonces = SANADESK_REGISTRATION_NONCES.lock().await;
+            used_nonces.retain(|_, created| created.elapsed().as_secs() < SANADESK_NONCE_TTL_SECS);
+            if used_nonces.contains_key(&nonce) || used_nonces.len() >= SANADESK_NONCE_CACHE_CAP {
+                return (register_pk_response::Result::TOO_FREQUENT, String::new(), Vec::new(), Vec::new());
+            }
+            used_nonces.insert(nonce, Instant::now());
         }
 
         let id = Self::sanadesk_id_from_public_key(&rk.pk);
@@ -280,6 +330,7 @@ registration_helper = r'''    fn sanadesk_registration_request_payload(uuid: &[u
             &rk.uuid,
             &rk.pk,
             &rk.sanadesk_nonce,
+            rk.sanadesk_issued_at,
         );
         let signature = sign::sign(&response_payload, server_secret_key);
         (
@@ -366,9 +417,12 @@ rv = (root / rv_rel).read_text(encoding="utf-8")
 checks = (
     (proto, "bytes sanadesk_nonce = 6;", "client registration nonce field missing"),
     (proto, "bytes sanadesk_identity_proof = 7;", "client key-ownership proof field missing"),
+    (proto, "uint64 sanadesk_issued_at = 8;", "signed registration timestamp field missing"),
     (proto, "bytes sanadesk_identity_signature = 6;", "server assignment signature field missing"),
     (rv, "fn sanadesk_id_from_public_key", "deterministic server ID generator missing"),
     (rv, "SanaDesk-Register-Request-v1", "client proof domain separator missing"),
+    (rv, "SANADESK_REGISTRATION_NONCES", "server replay cache missing"),
+    (rv, "clock_skew > 600", "server replay timestamp window missing"),
     (rv, "SanaDesk-Register-Response-v1", "server response signature domain separator missing"),
     (rv, "sign::verify(&rk.sanadesk_identity_proof, &public_key)", "server does not verify the complete signed client proof-of-possession message"),
     (rv, "sign::sign(&response_payload, server_secret_key)", "assignment is not signed with the persistent root private key"),
