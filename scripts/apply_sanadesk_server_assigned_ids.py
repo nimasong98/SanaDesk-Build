@@ -153,6 +153,7 @@ patch_once(
         // was not issued and cryptographically accepted by the SanaDesk server.
         if !config.id_assigned_by_server {
             let changed = !config.id.is_empty()
+                || !config.enc_id.is_empty()
                 || config.key_confirmed
                 || !config.keys_confirmed.is_empty();
             if changed {
